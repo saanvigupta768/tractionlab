@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { CreationAdamHero } from '../../components/hero/CreationAdamHero';
-import { GlobalIntelligenceHUD } from '../../components/globe/GlobalIntelligenceHUD';
 import aiStudioHandshakeBg from '../../assets/ai-studio-handshake-bg.jpg';
 import referenceArtBg from '../../assets/creation-reference-art.jpg';
 import { api } from '../../api/client';
@@ -72,7 +71,6 @@ export const HomePage: React.FC = () => {
           </Link>
         </div>
 
-        <GlobalIntelligenceHUD />
       </section>
 
       {/* ─────────────────────────────────────────────────────────────

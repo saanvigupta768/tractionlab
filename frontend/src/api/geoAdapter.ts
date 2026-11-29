@@ -40,3 +40,8 @@ export const getCountryName = (code: string): string => {
 export const getCountryRegion = (code: string): string => {
   return COUNTRY_NAMES[code.toUpperCase()]?.region || 'Global';
 };
+import type { CountryIntelligence } from '../types';
+
+// Real per-country data comes from the API. This is intentionally empty
+// (no fake country statistics); globe components must handle an empty map.
+export const GEO_DATA: Record<string, CountryIntelligence> = {};
