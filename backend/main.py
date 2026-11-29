@@ -11,8 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from db import get_conn, init_db
-from routers import apps, events, landing, needs, scoring
+from db import get_conn, is_postgres
+from config import get_all_config
+from routers import apps, events, landing, needs, scoring, buyer
 
 # --- Structured Logging Setup ---
 class JSONLogFormatter(logging.Formatter):
@@ -42,9 +43,37 @@ logger = logging.getLogger("tractionlab")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Initializing TractionLab database schema...")
-    init_db()
-    logger.info("TractionLab database initialized.")
+    # Lightweight check only: verify DB connectivity and check if tables exist.
+    # Do NOT run init_db or seed automatically on every cold start.
+    logger.info("Checking TractionLab database connectivity...")
+    try:
+        conn = get_conn()
+        try:
+            if is_postgres:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'"
+                    )
+                    count_row = cur.fetchone()
+                    tbl_count = count_row["count"] if isinstance(count_row, dict) else count_row[0]
+            else:
+                tbl_row = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='apps'"
+                ).fetchone()
+                tbl_count = tbl_row[0] if tbl_row else 0
+
+            if tbl_count == 0:
+                logger.warning(
+                    "Database is empty! Run 'python backend/scripts/init_db.py' and "
+                    "'python backend/scripts/seed.py' to initialize schema and data."
+                )
+            else:
+                logger.info("Database connection verified (%s tables ready).", tbl_count)
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.error("Database connectivity check failed on startup: %s", exc)
+
     yield
     logger.info("TractionLab shutting down.")
 
@@ -137,39 +166,72 @@ api_router.include_router(landing.router)
 api_router.include_router(events.router)
 api_router.include_router(scoring.router)
 api_router.include_router(needs.router)
+api_router.include_router(buyer.router)
+
+
+@api_router.get("/config")
+def get_config_endpoint():
+    """Returns all externalized scoring, financial, and operational assumptions."""
+    return get_all_config()
 
 
 @api_router.get("/health")
 @app.get("/health")
 def health_check():
-    """Health check endpoint to verify API and DB connectivity."""
-    conn = get_conn()
+    """Health check endpoint to verify API, DB, LLM configuration, and scoring module."""
+    db_status = "ok"
     try:
-        conn.execute("SELECT 1").fetchone()
-        db_status = "connected"
+        conn = get_conn()
+        try:
+            if is_postgres:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+            else:
+                conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
     except Exception as exc:
         logger.error("Health check failure: %s", exc)
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"status": "unhealthy", "database": "disconnected", "error": str(exc)},
-        )
-    finally:
-        conn.close()
+        db_status = "error"
 
-    return {
-        "status": "healthy",
-        "service": "tractionlab",
-        "database": db_status,
-    }
+    # Check LLM configuration
+    provider = os.getenv("LLM_PROVIDER", "gemini").lower()
+    has_api_key = bool(
+        os.getenv("GEMINI_API_KEY") if provider == "gemini" else os.getenv("GROQ_API_KEY")
+    )
+
+    # Check Scoring Module
+    try:
+        from scoring.score import compute_score
+        scoring_status = "real"
+    except ImportError:
+        scoring_status = "missing"
+
+    overall_status = "healthy" if db_status == "ok" else "unhealthy"
+    status_code = status.HTTP_200_OK if db_status == "ok" else status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": overall_status,
+            "database": "connected" if db_status == "ok" else "disconnected",
+            "db": db_status,
+            "llm_configured": has_api_key,
+            "scoring_module": scoring_status,
+            "version": "2.0.0",
+        },
+    )
 
 
 app.include_router(api_router)
 
 
-# --- SPA Production Static Serving ---
+# --- SPA Static Serving (Only for non-Vercel environments) ---
+# On Vercel, static files are served via CDN and vercel.json rewrites.
+is_vercel = bool(os.getenv("VERCEL"))
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
-if frontend_dist.exists() and (frontend_dist / "index.html").exists():
+if not is_vercel and frontend_dist.exists() and (frontend_dist / "index.html").exists():
     assets_dir = frontend_dist / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")

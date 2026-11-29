@@ -1,11 +1,15 @@
-# REPLACE WITH BASANT'S MODULE
+# DEPRECATED: Do not use in production routes. Use integrations/generators.py instead.
 """
 LLM and Variant Generator stubs for TractionLab.
-Returns realistic hardcoded data until Basant integrates the actual LLM pipeline.
+Returns realistic hardcoded data for offline testing only. Disabled in production.
 """
 
 from typing import Any, Dict, List
 import json
+import os
+
+if os.getenv("VERCEL") or os.getenv("ENV") == "production":
+    raise RuntimeError("generators_stub is disabled in production. Use integrations.generators instead.")
 
 
 def extract_intake(raw_text: str, app_name: str = "") -> Dict[str, Any]:

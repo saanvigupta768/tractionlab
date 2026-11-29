@@ -9,6 +9,21 @@ COOKIE_NAME = "visitor_id"
 COOKIE_MAX_AGE = 30 * 24 * 60 * 60  # 30 days in seconds
 
 
+def get_client_country(request: Request) -> Optional[str]:
+    """
+    Extract visitor country code from standard proxy headers:
+    1. x-vercel-ip-country (Vercel)
+    2. cf-ipcountry (Cloudflare)
+    Never stores IP addresses.
+    """
+    country = request.headers.get("x-vercel-ip-country") or request.headers.get("cf-ipcountry")
+    if country and isinstance(country, str):
+        c = country.strip().upper()
+        if len(c) == 2 and c.isalpha():
+            return c
+    return None
+
+
 def get_or_create_visitor(request: Request, response: Response) -> str:
     """
     Read visitor_id cookie from request; if missing, generate a new uuid4
@@ -60,6 +75,7 @@ def log_event(
     event_type: str,
     visitor_id: Optional[str] = None,
     variant_id: Optional[str] = None,
+    country: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> str:
     """
@@ -70,12 +86,13 @@ def log_event(
     try:
         conn.execute(
             """
-            INSERT INTO events (id, app_id, variant_id, visitor_id, type)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO events (id, app_id, variant_id, visitor_id, type, country)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (event_id, str(app_id), variant_id, visitor_id, event_type),
+            (event_id, str(app_id), variant_id, visitor_id, event_type, country),
         )
         conn.commit()
     finally:
         conn.close()
+    return event_id
     return event_id

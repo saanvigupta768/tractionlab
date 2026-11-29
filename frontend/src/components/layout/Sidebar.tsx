@@ -26,38 +26,41 @@ import {
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
-  const { activeApp, allApps, setActiveAppId, userRole, setUserRole, isDemoMode } = useApp();
+  const { activeApp, allApps, setActiveAppId, userRole, setUserRole, currentUser, isDemoMode } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [appDropdownOpen, setAppDropdownOpen] = useState(false);
   const navigate = useNavigate();
 
-  // Differentiated Builder vs Buyer Navigations
+  // Exactly 6 Nav Items for Builder
   const builderNavItems = [
     { name: 'Overview', to: '/dashboard', icon: LayoutDashboard },
-    { name: 'My Applications', to: '/apps', icon: Boxes },
-    { name: 'Marketing Studio', to: '/studio', icon: Sparkles },
-    { name: 'Validator Tester', to: '/validator', icon: ShieldCheck, badge: 'NEW' },
-    { name: 'Market Intelligence', to: '/market-intelligence', icon: Globe2 },
+    { name: 'Studio', to: '/studio', icon: Sparkles },
     { name: 'Demand Score', to: '/demand-score', icon: PieChart },
     { name: 'Revenue & Valuation', to: '/revenue-valuation', icon: DollarSign },
-    { name: 'Buyer Matches', to: '/matches', icon: Users2 },
     { name: 'Marketplace', to: '/marketplace', icon: Store },
     { name: 'Settings', to: '/settings', icon: Settings },
   ];
 
+  // Exactly 6 Nav Items for Buyer (No mention of Buyer Mandate)
   const buyerNavItems = [
-    { name: 'Acquirer Deal Flow', to: '/dashboard', icon: Briefcase, badge: 'LIVE' },
-    { name: 'Portfolio Watchlist', to: '/apps', icon: Boxes },
-    { name: 'Due Diligence Vault', to: '/validator', icon: FileCheck },
-    { name: 'Market Penetration', to: '/market-intelligence', icon: Globe2 },
-    { name: 'Defensible Audit', to: '/demand-score', icon: PieChart },
-    { name: 'Valuation & Multiples', to: '/revenue-valuation', icon: TrendingUp },
-    { name: 'Founder Deal Room', to: '/matches', icon: Scale },
-    { name: 'Pre-Revenue Deals', to: '/marketplace', icon: Store },
-    { name: 'Buyer Mandate', to: '/settings', icon: Settings },
+    { name: 'Deal Flow', to: '/buyer/overview', icon: Briefcase },
+    { name: 'Market', to: '/buyer/market', icon: Globe2 },
+    { name: 'Due Diligence', to: '/buyer/diligence', icon: ShieldCheck },
+    { name: 'Valuation', to: '/buyer/valuation', icon: TrendingUp },
+    { name: 'Marketplace', to: '/buyer/marketplace', icon: Store },
+    { name: 'Settings', to: '/buyer/settings', icon: Settings },
   ];
 
   const currentNavItems = userRole === 'buyer' ? buyerNavItems : builderNavItems;
+
+  const handleRoleChange = (newRole: 'builder' | 'buyer') => {
+    setUserRole(newRole);
+    if (newRole === 'buyer') {
+      navigate('/buyer/overview');
+    } else {
+      navigate('/dashboard');
+    }
+  };
 
   return (
     <aside
@@ -153,7 +156,7 @@ export const Sidebar: React.FC = () => {
         {!collapsed ? (
           <div className="flex items-center p-1 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8] text-xs">
             <button
-              onClick={() => setUserRole('builder')}
+              onClick={() => handleRoleChange('builder')}
               className={`flex-1 py-1.5 rounded-lg text-center font-medium transition-all ${
                 userRole === 'builder'
                   ? 'bg-[#1C1A18] text-[#FAF7F2] shadow-sm font-semibold'
@@ -163,7 +166,7 @@ export const Sidebar: React.FC = () => {
               Builder
             </button>
             <button
-              onClick={() => setUserRole('buyer')}
+              onClick={() => handleRoleChange('buyer')}
               className={`flex-1 py-1.5 rounded-lg text-center font-medium transition-all ${
                 userRole === 'buyer'
                   ? 'bg-[#1C1A18] text-[#FAF7F2] shadow-sm font-semibold'
@@ -175,7 +178,7 @@ export const Sidebar: React.FC = () => {
           </div>
         ) : (
           <button
-            onClick={() => setUserRole(userRole === 'builder' ? 'buyer' : 'builder')}
+            onClick={() => handleRoleChange(userRole === 'builder' ? 'buyer' : 'builder')}
             title={`Switch to ${userRole === 'builder' ? 'Buyer' : 'Builder'}`}
             className="w-full flex justify-center py-2 text-[#7D756C] hover:text-[#C59341] transition-colors"
           >
@@ -200,52 +203,56 @@ export const Sidebar: React.FC = () => {
             title={collapsed ? item.name : undefined}
           >
             {({ isActive }) => (
-              <>
-                <div className="flex items-center gap-3">
-                  {isActive && !collapsed && (
-                    <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-[#C59341]" />
-                  )}
-                  <item.icon
-                    className={`w-4 h-4 shrink-0 transition-colors ${
-                      isActive ? 'text-[#C59341]' : 'text-[#7D756C] group-hover:text-[#1C1A18]'
-                    }`}
-                  />
-                  {!collapsed && <span className="truncate">{item.name}</span>}
-                </div>
-                {!collapsed && item.badge && (
-                  <span
-                    className={`px-1.5 py-0.5 text-[9px] font-mono font-bold rounded ${
-                      item.badge === 'NEW'
-                        ? 'bg-[#526647] text-white'
-                        : 'bg-[#C59341] text-white'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
+              <div className="flex items-center gap-3">
+                {isActive && !collapsed && (
+                  <span className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-[#C59341]" />
                 )}
-              </>
+                <item.icon
+                  className={`w-4 h-4 shrink-0 transition-colors ${
+                    isActive ? 'text-[#C59341]' : 'text-[#7D756C] group-hover:text-[#1C1A18]'
+                  }`}
+                />
+                {!collapsed && <span className="truncate">{item.name}</span>}
+              </div>
             )}
           </NavLink>
         ))}
       </nav>
 
-      {/* Footer / Demo Badge */}
-      <div className="p-3 border-t border-[#E8DFC8]">
+      {/* User Identity & Demo Footer */}
+      <div className="p-3 border-t border-[#E8DFC8] space-y-2">
         {!collapsed ? (
-          <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8] flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full ${isDemoMode ? 'bg-[#C59341]' : 'bg-[#2E7D52]'}`} />
-              <span className="text-[#7D756C] font-mono">{isDemoMode ? 'Demo Adapter' : 'Production API'}</span>
+          <>
+            <div className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8] flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-[#C59341] text-white flex items-center justify-center font-bold text-xs uppercase shrink-0">
+                {currentUser?.name ? currentUser.name[0] : 'U'}
+              </div>
+              <div className="truncate text-left flex-1">
+                <div className="text-xs font-semibold text-[#1C1A18] truncate">{currentUser?.name}</div>
+                <div className="text-[10px] text-[#7D756C] font-mono truncate">{currentUser?.email}</div>
+              </div>
             </div>
-            <Link to="/settings" className="text-[11px] text-[#8F6522] hover:text-[#C59341] font-semibold">
-              Config
-            </Link>
-          </div>
+            <div className="px-2 flex items-center justify-between text-[11px] text-[#7D756C]">
+              <div className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${isDemoMode ? 'bg-[#C59341]' : 'bg-[#2E7D52]'}`} />
+                <span className="font-mono">{isDemoMode ? 'Demo Mode' : 'Live Backend'}</span>
+              </div>
+              <Link to={userRole === 'buyer' ? '/buyer/settings' : '/settings'} className="text-[#8F6522] hover:text-[#C59341] font-semibold">
+                Config
+              </Link>
+            </div>
+          </>
         ) : (
-          <div className="flex justify-center">
+          <div className="flex flex-col items-center gap-2">
+            <div
+              className="w-8 h-8 rounded-lg bg-[#C59341] text-white flex items-center justify-center font-bold text-xs uppercase"
+              title={`${currentUser?.name} (${currentUser?.role})`}
+            >
+              {currentUser?.name ? currentUser.name[0] : 'U'}
+            </div>
             <span
-              className={`w-2.5 h-2.5 rounded-full ${isDemoMode ? 'bg-[#C59341]' : 'bg-[#2E7D52]'}`}
-              title={isDemoMode ? 'Demo Mode' : 'Production API'}
+              className={`w-2 h-2 rounded-full ${isDemoMode ? 'bg-[#C59341]' : 'bg-[#2E7D52]'}`}
+              title={isDemoMode ? 'Demo Mode' : 'Live Backend'}
             />
           </div>
         )}

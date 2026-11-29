@@ -386,3 +386,150 @@ def test_api_routes_not_shadowed_by_catch_all(client):
     assert res_missing_api.status_code == 404
     assert res_missing_api.headers.get("content-type", "").startswith("application/json")
     assert "error" in res_missing_api.json()
+
+
+def test_get_config_endpoint(client):
+    res = client.get("/api/config")
+    assert res.status_code == 200
+    data = res.json()
+    assert "scoring_weights" in data
+    assert "scoring_targets" in data
+    assert "min_visitors" in data
+    assert data["min_visitors"] == 30
+    assert "k_factor" in data
+    assert "score_thresholds" in data
+
+
+def test_manual_scoring_fields_and_patch(client):
+    res = client.post(
+        "/api/apps",
+        json={
+            "owner_id": "builder-manual",
+            "name": "Manual Metrics App",
+            "url": "https://manual.example.com",
+            "price": 29.0,
+            "reachable_audience": 3000,
+            "margin": 0.8,
+            "category": "Productivity",
+            "ad_impressions": 500,
+            "outreach_sent": 50,
+            "outreach_replies": 10,
+            "market_discussions": 5,
+            "competitor_count": 2,
+        },
+    )
+    assert res.status_code == 201
+    app_data = res.json()
+    assert app_data["ad_impressions"] == 500
+    assert app_data["outreach_sent"] == 50
+    assert app_data["outreach_replies"] == 10
+    assert app_data["market_discussions"] == 5
+    assert app_data["competitor_count"] == 2
+    app_id = app_data["id"]
+
+    # Patch fields
+    patch_res = client.patch(
+        f"/api/apps/{app_id}",
+        json={"ad_impressions": 1200, "outreach_replies": 18},
+    )
+    assert patch_res.status_code == 200
+    patched = patch_res.json()
+    assert patched["ad_impressions"] == 1200
+    assert patched["outreach_replies"] == 18
+    assert patched["outreach_sent"] == 50
+
+
+def test_validation_and_geo_endpoints(client):
+    app_id = create_test_app(client, "Validation Test App")
+
+    # Validation checks endpoint
+    val_res = client.get(f"/api/apps/{app_id}/validation")
+    assert val_res.status_code == 200
+    val_data = val_res.json()
+    assert "status" in val_data
+    assert "checks" in val_data
+    assert isinstance(val_data["checks"], list)
+    assert len(val_data["checks"]) >= 6
+
+    # Geo endpoint (should return empty countries list when no geo events yet)
+    geo_res = client.get(f"/api/apps/{app_id}/geo")
+    assert geo_res.status_code == 200
+    geo_data = geo_res.json()
+    assert "countries" in geo_data
+    assert isinstance(geo_data["countries"], list)
+
+    # Post an event with country header
+    client.post(
+        "/api/events",
+        json={"app_id": app_id, "type": "view"},
+        headers={"x-vercel-ip-country": "US"},
+    )
+    geo_res2 = client.get(f"/api/apps/{app_id}/geo")
+    assert geo_res2.status_code == 200
+    geo_data2 = geo_res2.json()
+    assert len(geo_data2["countries"]) >= 1
+    assert any(c["country"] == "US" for c in geo_data2["countries"])
+
+
+def test_watchlist_and_inquiries(client):
+    app_id = create_test_app(client, "Deal App")
+    buyer_id = "buyer-test-123"
+
+    # Add to watchlist
+    wl_post = client.post("/api/watchlist", json={"buyer_id": buyer_id, "app_id": app_id})
+    assert wl_post.status_code == 201
+    wl_item = wl_post.json()
+    assert wl_item["buyer_id"] == buyer_id
+    assert wl_item["app_id"] == app_id
+    wl_id = wl_item["id"]
+
+    # Query watchlist
+    wl_get = client.get(f"/api/watchlist?buyer_id={buyer_id}")
+    assert wl_get.status_code == 200
+    assert len(wl_get.json()) >= 1
+
+    # Send inquiry
+    inq_res = client.post(
+        f"/api/apps/{app_id}/inquiries",
+        json={"buyer_id": buyer_id, "message": "Interested in evaluating your metrics."},
+    )
+    assert inq_res.status_code == 201
+    assert inq_res.json()["success"] is True
+
+    # List inquiries
+    inq_list = client.get(f"/api/inquiries?buyer_id={buyer_id}")
+    assert inq_list.status_code == 200
+    assert len(inq_list.json()) >= 1
+
+    # Buyer overview KPIs
+    bo_res = client.get(f"/api/buyers/{buyer_id}/overview")
+    assert bo_res.status_code == 200
+    bo_data = bo_res.json()
+    assert "kpis" in bo_data
+    assert bo_data["kpis"]["watchlisted_apps"] >= 1
+    assert bo_data["kpis"]["inquiries_sent"] >= 1
+
+    # Delete from watchlist
+    del_res = client.delete(f"/api/watchlist/{wl_id}")
+    assert del_res.status_code == 200
+
+
+def test_users_me_and_stats(client):
+    # Test /users/me builder
+    me_builder = client.get("/api/users/me?role=builder")
+    assert me_builder.status_code == 200
+    assert me_builder.json()["role"] == "builder"
+
+    # Test /users/me buyer
+    me_buyer = client.get("/api/users/me?role=buyer")
+    assert me_buyer.status_code == 200
+    assert me_buyer.json()["role"] == "buyer"
+
+    # Test /stats
+    stats_res = client.get("/api/stats")
+    assert stats_res.status_code == 200
+    stats = stats_res.json()
+    assert "total_apps" in stats
+    assert "total_events" in stats
+    assert "total_signups" in stats
+    assert "total_visitors" in stats

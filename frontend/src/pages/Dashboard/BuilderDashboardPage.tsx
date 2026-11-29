@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../api/client';
 import {
   Users,
   UserCheck,
@@ -10,15 +11,16 @@ import {
   ExternalLink,
   CheckCircle2,
   TrendingUp,
-  DollarSign,
-  ShieldCheck,
-  Briefcase,
-  FileText,
-  Building,
+  Plus,
   Sparkles,
-  Scale,
   Clock,
-  Layers
+  Layers,
+  ChevronDown,
+  Activity,
+  Boxes,
+  ShieldCheck,
+  RefreshCw,
+  MessageCircle,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -30,441 +32,461 @@ import {
   BarChart,
   Bar,
 } from 'recharts';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 export const BuilderDashboardPage: React.FC = () => {
-  const { activeApp, activeScore, userRole, allApps } = useApp();
-  const [dateFilter, setDateFilter] = useState<'7D' | '30D' | 'ALL'>('30D');
+  const { activeApp, activeScore, userRole, allApps, setActiveAppId, refreshActiveScore } = useApp();
+  const navigate = useNavigate();
 
-  const isInsufficient = activeScore?.is_insufficient_data || (activeScore?.inputs.visitors || 0) < 30;
+  // Role guard
+  useEffect(() => {
+    if (userRole === 'buyer') {
+      navigate('/buyer/overview', { replace: true });
+    }
+  }, [userRole, navigate]);
 
-  const activityData = [
-    { day: 'Day 1', views: 18, signups: 2, priceClicks: 0 },
-    { day: 'Day 2', views: 24, signups: 3, priceClicks: 1 },
-    { day: 'Day 3', views: 32, signups: 4, priceClicks: 1 },
-    { day: 'Day 4', views: 28, signups: 3, priceClicks: 0 },
-    { day: 'Day 5', views: 42, signups: 5, priceClicks: 2 },
-    { day: 'Day 6', views: 36, signups: 4, priceClicks: 1 },
-    { day: 'Day 7', views: 20, signups: 3, priceClicks: 1 },
-  ];
+  const [metrics, setMetrics] = useState<any>({
+    visitors: 0,
+    signups: 0,
+    price_clicks: 0,
+    ad_clicks: 0,
+    replies: 0,
+    waitlist_rate: 0,
+    price_click_rate: 0,
+    daily: [],
+    recent_events: [],
+  });
+  const [loadingMetrics, setLoadingMetrics] = useState(false);
+  const [appScores, setAppScores] = useState<Record<string, any>>({});
 
+  // Fetch metrics every 5 seconds for the active app
+  useEffect(() => {
+    if (!activeApp.id) return;
+
+    let isMounted = true;
+    const fetchMetrics = async () => {
+      try {
+        const data = await api.getAppMetrics(activeApp.id);
+        if (isMounted && data) {
+          setMetrics(data);
+        }
+      } catch (err) {
+        // Silently keep current metrics on network error
+      }
+    };
+
+    fetchMetrics();
+    const interval = setInterval(fetchMetrics, 5000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [activeApp.id]);
+
+  // Load scores for all apps for the "My Applications" cards
+  useEffect(() => {
+    let isMounted = true;
+    Promise.all(
+      allApps.map(async (app) => {
+        try {
+          const res = await api.getPublicListing(app.id);
+          return { id: app.id, score: res?.score || null };
+        } catch {
+          return { id: app.id, score: null };
+        }
+      })
+    ).then((results) => {
+      if (!isMounted) return;
+      const scoreMap: Record<string, any> = {};
+      results.forEach((r) => {
+        if (r.score) scoreMap[r.id] = r.score;
+      });
+      setAppScores(scoreMap);
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [allApps]);
+
+  const visitors = metrics.visitors || activeScore?.inputs.visitors || 0;
+  const signups = metrics.signups || activeScore?.inputs.signups || 0;
+  const priceClicks = metrics.price_clicks || activeScore?.inputs.price_clicks || 0;
+
+  const waitlistRate = visitors > 0 ? ((signups / visitors) * 100).toFixed(1) : '0.0';
+  const priceClickRate = signups > 0 ? ((priceClicks / signups) * 100).toFixed(1) : '0.0';
+
+  // Dynamic next recommended action based on real state
+  const getNextAction = () => {
+    if (!activeApp.id) {
+      return {
+        title: 'Register Your First Application',
+        desc: 'Begin by describing your vibe-coded product to run autonomous demand validation.',
+        cta: 'Start Onboarding',
+        link: '/onboarding',
+        urgent: true,
+      };
+    }
+    if (visitors === 0) {
+      return {
+        title: 'Share Your Public Testing Link',
+        desc: `No visitors recorded yet. Deploy your landing page (/l/${activeApp.id}) and share across community channels to start capturing demand signals.`,
+        cta: 'Copy Assets in Studio',
+        link: '/studio',
+        urgent: true,
+      };
+    }
+    if (visitors < 30) {
+      return {
+        title: `Collect ${30 - visitors} More Visitors to Unlock Wilson Confidence`,
+        desc: `Statistical integrity requires at least 30 visitors before publishing a verified Demand Score. Currently logged: ${visitors}/30.`,
+        cta: 'View Ad Variations in Studio',
+        link: '/studio',
+        urgent: false,
+      };
+    }
+    if (!activeScore || activeScore.score_mid === 0) {
+      return {
+        title: 'Compute Verified Demand Score',
+        desc: 'Sample size threshold met (30+ visitors). Generate your 95% Wilson confidence band and valuation estimate.',
+        cta: 'Run Scoring Algorithm',
+        link: '/demand-score',
+        urgent: true,
+      };
+    }
+    return {
+      title: 'Ready for Acquisition: List on Marketplace',
+      desc: `Your app has a verified Demand Score (${activeScore.score_mid}/100, ${activeScore.confidence} confidence). Connect with active institutional buyers.`,
+      cta: 'Explore Marketplace Matches',
+      link: '/marketplace?tab=matches',
+      urgent: false,
+    };
+  };
+
+  const nextAction = getNextAction();
+
+  // Real funnel data
   const funnelData = [
     { stage: 'Reachable Audience', count: activeApp.reachable_audience || 5000 },
-    { stage: 'Site Visitors', count: activeScore?.inputs.visitors || 200 },
-    { stage: 'Waitlist Signups', count: activeScore?.inputs.signups || 24 },
-    { stage: 'Price Interest Clicks', count: activeScore?.inputs.price_clicks || 6 },
-    { stage: 'Est. Paying Customers', count: Math.round((activeScore?.inputs.price_clicks || 6) * 0.25 * 5) },
+    { stage: 'Site Visitors', count: visitors },
+    { stage: 'Waitlist Signups', count: signups },
+    { stage: 'Price Interest Clicks', count: priceClicks },
+    { stage: 'Inquiries Received', count: metrics.replies || 0 },
   ];
 
-  const waitlistRate = activeScore?.inputs.visitors
-    ? ((activeScore.inputs.signups / activeScore.inputs.visitors) * 100).toFixed(1)
-    : '0';
-
-  const priceClickRate = activeScore?.inputs.signups
-    ? ((activeScore.inputs.price_clicks / activeScore.inputs.signups) * 100).toFixed(1)
-    : '0';
-
-  // ─────────────────────────────────────────────────────────────
-  // DEDICATED BUYER VIEW: Acquirer Deal Flow & Institutional M&A
-  // ─────────────────────────────────────────────────────────────
-  if (userRole === 'buyer') {
-    return (
-      <div className="space-y-8">
-        {/* Buyer Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="px-3 py-1 rounded-full text-[10px] font-mono badge-olive uppercase font-bold tracking-wider">
-                INSTITUTIONAL ACQUIRER DESK
-              </span>
-              <span className="text-xs text-[#526647] font-mono font-bold">● ACTIVE MANDATE: $2.5M ALLOCATED</span>
-            </div>
-            <h1 className="text-3xl sm:text-4xl font-serif italic font-bold text-[#1C1A18] tracking-tight">
-              Acquisition Deal Flow & Pipeline
-            </h1>
-            <p className="text-sm text-[#4A453F] mt-1 font-medium">
-              Real-time due diligence on pre-revenue software with verified Wilson confidence ratings.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Link
-              to="/marketplace"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full btn-gold text-xs font-bold shadow-gallery-sm"
-            >
-              <Briefcase className="w-4 h-4 text-white" />
-              <span>Browse All Deals</span>
-            </Link>
-            <Link
-              to="/validator"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full btn-olive text-xs font-bold shadow-gallery-sm"
-            >
-              <ShieldCheck className="w-4 h-4 text-white" />
-              <span>Audit Due Diligence</span>
-            </Link>
-          </div>
-        </div>
-
-        {/* Buyer Mandate & Capital Allocation Highlights */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            {
-              label: 'Allocated Capital',
-              val: '$2,500,000',
-              sub: '$840,000 in Active LOIs',
-              badge: 'Mandate H1 2026',
-              color: 'text-[#1C1A18]',
-            },
-            {
-              label: 'Average Sector Multiple',
-              val: '6.8x ARR',
-              sub: 'Top Tier 8.4x Multiple',
-              badge: 'Flippa M&A Index',
-              color: 'text-[#C59341]',
-            },
-            {
-              label: 'Under Due Diligence',
-              val: '4 Applications',
-              sub: '95% Wilson CI Verified',
-              badge: 'Stage 2 Audit',
-              color: 'text-[#526647]',
-            },
-            {
-              label: 'Ready For Closing',
-              val: 'DocuFlow AI',
-              sub: 'Term Sheet Signed',
-              badge: 'Escrow Pending',
-              color: 'text-[#1C1A18]',
-            },
-          ].map((item, idx) => (
-            <div
-              key={idx}
-              className="p-6 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card hover:shadow-gallery-elevated transition-all"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-[#7D756C] font-semibold">
-                  {item.label}
-                </span>
-                <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded badge-olive">
-                  {item.badge}
-                </span>
-              </div>
-              <div className={`text-3xl font-extrabold font-display ${item.color} mt-1`}>
-                {item.val}
-              </div>
-              <div className="text-xs text-[#5C554B] mt-2 font-medium">
-                {item.sub}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Live Deal Flow Pipeline Table */}
-        <div className="p-6 sm:p-8 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card">
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h2 className="text-2xl font-serif italic font-bold text-[#1C1A18]">
-                Active Pre-Revenue Targets
-              </h2>
-              <p className="text-xs text-[#5C554B] mt-0.5">
-                Evaluated with synthetic persona friction, Wilson confidence bounds, and institutional ARR projections.
-              </p>
-            </div>
-            <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-[#FAF5ED] text-[#8F6522] border border-[#C59341]/40">
-              3 ACTIVE PIPELINE
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-[#E8DFC8] text-[11px] font-mono uppercase text-[#7D756C] font-bold">
-                  <th className="pb-3">Application</th>
-                  <th className="pb-3">Demand Score</th>
-                  <th className="pb-3">Waitlist Intent</th>
-                  <th className="pb-3">Projected ARR</th>
-                  <th className="pb-3">Valuation Ask</th>
-                  <th className="pb-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E8DFC8]/60 text-sm">
-                {allApps.map((app) => (
-                  <tr key={app.id} className="hover:bg-[#FAF7F2]/80 transition-colors">
-                    <td className="py-4 font-semibold text-[#1C1A18]">
-                      <div className="font-bold text-base text-[#1C1A18] font-display">{app.name}</div>
-                      <div className="text-xs text-[#7D756C] font-normal">{app.category}</div>
-                    </td>
-                    <td className="py-4">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full badge-olive font-mono text-xs font-bold">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#526647]" />
-                        <span>{app.name === 'DocuFlow AI' ? '74 / 100' : '62 / 100'}</span>
-                      </span>
-                    </td>
-                    <td className="py-4 font-mono font-bold text-[#1C1A18]">
-                      {app.name === 'DocuFlow AI' ? '142 Signups (12.4% WTP)' : '84 Signups (8.1% WTP)'}
-                    </td>
-                    <td className="py-4 font-mono font-bold text-[#526647]">
-                      {app.name === 'DocuFlow AI' ? '$340,800' : '$192,000'}
-                    </td>
-                    <td className="py-4 font-mono font-bold text-[#C59341]">
-                      {app.name === 'DocuFlow AI' ? '$1,420,000 (8.4x)' : '$780,000 (5.8x)'}
-                    </td>
-                    <td className="py-4 text-right">
-                      <Link
-                        to="/matches"
-                        className="inline-flex items-center gap-1 px-4 py-2 rounded-xl btn-gold text-xs font-bold shadow-sm"
-                      >
-                        <span>Deal Room</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Due Diligence Audit Quick Summary */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="p-6 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card">
-            <div className="flex items-center gap-2 mb-3">
-              <Scale className="w-5 h-5 text-[#526647]" />
-              <h3 className="font-serif italic text-xl font-bold text-[#1C1A18]">
-                Flippa M&A Multiple Benchmarks (H1 2026)
-              </h3>
-            </div>
-            <p className="text-xs text-[#5C554B] mb-4 leading-relaxed font-normal">
-              Pre-revenue software with synthetic persona validation and verified 95% Wilson intervals trades at a 35% premium over unverified code.
-            </p>
-            <div className="space-y-3 font-mono text-xs">
-              <div className="flex justify-between p-3 rounded-xl bg-white border border-[#E8DFC8]">
-                <span className="text-[#5C554B]">Unverified Pre-launch</span>
-                <span className="font-bold text-[#7D756C]">2.8x - 4.1x ARR</span>
-              </div>
-              <div className="flex justify-between p-3 rounded-xl bg-white border border-[#E8DFC8]">
-                <span className="text-[#5C554B]">Waitlist Verified Only</span>
-                <span className="font-bold text-[#C59341]">4.5x - 6.2x ARR</span>
-              </div>
-              <div className="flex justify-between p-3 rounded-xl bg-[#FAF5ED] border border-[#C59341]">
-                <span className="font-bold text-[#8F6522]">TractionLab Empirical Validated (DocuFlow)</span>
-                <span className="font-extrabold text-[#526647]">8.4x ARR Multiple</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-6 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card flex flex-col justify-between">
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <FileText className="w-5 h-5 text-[#C59341]" />
-                <h3 className="font-serif italic text-xl font-bold text-[#1C1A18]">
-                  Due Diligence Vault
-                </h3>
-              </div>
-              <p className="text-xs text-[#5C554B] leading-relaxed font-normal mb-4">
-                Full cryptographic audit logs, simulated buyer transcript recordings, IP assignment covenants, and clean Git repository telemetry.
-              </p>
-              <div className="p-4 rounded-2xl bg-white border border-[#E8DFC8] space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-[#526647] font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-[#526647]" />
-                  <span>20 Synthetic Persona Audio Transcripts Ready</span>
-                </div>
-                <div className="flex items-center gap-2 text-[#526647] font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-[#526647]" />
-                  <span>Stripe Intent Signatures Logged (Zero charge made)</span>
-                </div>
-                <div className="flex items-center gap-2 text-[#526647] font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-[#526647]" />
-                  <span>Wilson Score Mathematical Proof Attached</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 flex items-center gap-3">
-              <Link
-                to="/validator"
-                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl btn-olive text-xs font-bold"
-              >
-                <span>Open Due Diligence Sandbox</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // BUILDER VIEW: Bold Glassmorphism & High-Contrast Typography
-  // ─────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-8">
-      {/* Top Header & Quick Actions */}
+    <div className="space-y-8 max-w-7xl">
+      {/* ─────────────────────────────────────────────────────────────
+          TOP BAR: Active App Switcher & Onboarding Action
+         ───────────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="px-3 py-0.5 rounded-full text-[11px] font-mono badge-olive uppercase font-bold">
-              {activeApp.status} STATUS
-            </span>
-            <span className="text-xs text-[#526647] font-mono font-bold">{activeApp.category}</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono badge-olive uppercase font-bold tracking-wider mb-2">
+            <Activity className="w-3.5 h-3.5 text-[#526647]" />
+            <span>REAL-TIME BUILDER TELEMETRY</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-serif italic font-bold text-[#1C1A18] tracking-tight">
-            Demand Operations
+          <h1 className="font-serif italic text-3xl sm:text-4xl text-[#1C1A18] tracking-tight font-bold">
+            Overview & Telemetry Hub
           </h1>
-          <p className="text-sm text-[#4A453F] mt-1 font-medium">
-            Live telemetry for <span className="font-extrabold text-[#1C1A18] underline decoration-[#C59341]">{activeApp.name}</span>. Empirical intent mapped to statistical confidence.
+          <p className="text-[#5C554B] text-sm mt-0.5 font-normal">
+            Live visitor streams, Wilson interval signals, and workspace switcher for{' '}
+            <strong className="text-[#1C1A18] font-bold">{activeApp.name}</strong>.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <Link
-            to="/validator"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full btn-olive text-xs font-bold shadow-gallery-sm"
+            to={`/l/${activeApp.id}`}
+            target="_blank"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full btn-gallery-secondary text-xs font-semibold shadow-gallery-sm"
           >
-            <ShieldCheck className="w-4 h-4 text-white" />
-            <span>Validator Tester</span>
+            <span>Live Test Page</span>
+            <ExternalLink className="w-3.5 h-3.5 text-[#C59341]" />
           </Link>
           <Link
-            to="/studio"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full btn-gold text-xs font-bold shadow-gallery-sm"
+            to="/onboarding"
+            className="btn-gold inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold shadow-gallery-sm"
           >
-            <span>Marketing Studio</span>
-            <ArrowRight className="w-4 h-4 text-white" />
+            <Plus className="w-3.5 h-3.5 text-white" />
+            <span>Add Application</span>
           </Link>
         </div>
       </div>
 
-      {/* Insufficient Data Warning Banner */}
-      {isInsufficient && (
-        <div className="p-4 rounded-2xl bg-[#FAF5ED] border border-[#C59341]/40 flex items-start gap-3.5 shadow-sm">
-          <AlertCircle className="w-5 h-5 text-[#C59341] shrink-0 mt-0.5" />
-          <div className="flex-1 text-sm">
-            <div className="font-bold text-[#8F6522]">Pre-statistical Sample Phase</div>
-            <div className="text-[#5C554B] text-xs mt-0.5 leading-relaxed font-normal">
-              Need minimum 30 unique visitors before calculating defensible Wilson score bounds. Launch campaign variants to gather signals.
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION: Next Recommended Action Banner
+         ───────────────────────────────────────────────────────────── */}
+      <div
+        className={`p-6 sm:p-7 rounded-[28px] border transition-all ${
+          nextAction.urgent
+            ? 'bg-[#FAF5ED] border-[#C59341] shadow-[0_10px_30px_-10px_rgba(197,147,65,0.25)]'
+            : 'bg-white border-[#E8DFC8] shadow-gallery-sm'
+        }`}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
+                nextAction.urgent ? 'bg-[#C59341] text-white' : 'bg-[#FAF5ED] text-[#8F6522] border border-[#E8DFC8]'
+              }`}
+            >
+              <Sparkles className="w-6 h-6" />
             </div>
-          </div>
-          <Link
-            to="/studio"
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-white border border-[#E8DFC8] text-xs font-bold text-[#1C1A18] hover:border-[#C59341] transition-colors shadow-sm"
-          >
-            Launch Tests
-          </Link>
-        </div>
-      )}
-
-      {/* Bold Glass KPI Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          {
-            label: 'Total Visitors',
-            val: activeScore?.inputs.visitors || 200,
-            icon: Users,
-            sub: '+28% from synthetic ads',
-            color: 'text-[#1C1A18]',
-          },
-          {
-            label: 'Waitlist Signups',
-            val: activeScore?.inputs.signups || 24,
-            icon: UserCheck,
-            sub: `${waitlistRate}% conversion rate`,
-            color: 'text-[#526647]',
-          },
-          {
-            label: 'Pricing Intent Clicks',
-            val: activeScore?.inputs.price_clicks || 6,
-            icon: MousePointerClick,
-            sub: `${priceClickRate}% willingness to pay`,
-            color: 'text-[#C59341]',
-          },
-          {
-            label: 'Defensible Demand Score',
-            val: `${activeScore?.score_mid || 74}/100`,
-            icon: PieChart,
-            sub: '95% Wilson CI verified',
-            color: 'text-[#1C1A18]',
-          },
-        ].map((item, idx) => (
-          <div
-            key={idx}
-            className="p-6 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card hover:shadow-gallery-elevated transition-all"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-[#7D756C] font-semibold">
-                {item.label}
-              </span>
-              <div className="w-8 h-8 rounded-xl bg-[#FAF5ED] border border-[#E8DFC8] flex items-center justify-center shadow-sm">
-                <item.icon className="w-4 h-4 text-[#C59341]" />
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#8F6522] font-bold">
+                  RECOMMENDED NEXT STEP
+                </span>
+                {nextAction.urgent && (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-[#A8423F] text-white">
+                    ACTION NEEDED
+                  </span>
+                )}
               </div>
-            </div>
-            <div className={`text-3xl sm:text-4xl font-extrabold font-display ${item.color} mt-1`}>
-              {item.val}
-            </div>
-            <div className="text-xs text-[#5C554B] mt-2 font-medium">
-              {item.sub}
+              <h3 className="text-lg font-serif italic text-[#1C1A18] font-bold">{nextAction.title}</h3>
+              <p className="text-xs text-[#5C554B] mt-0.5 max-w-2xl leading-relaxed">{nextAction.desc}</p>
             </div>
           </div>
-        ))}
+          <Link
+            to={nextAction.link}
+            className="btn-gold px-5 py-2.5 rounded-full text-xs font-bold shrink-0 inline-flex items-center gap-2 shadow-gallery-sm"
+          >
+            <span>{nextAction.cta}</span>
+            <ArrowRight className="w-3.5 h-3.5 text-white" />
+          </Link>
+        </div>
       </div>
 
-      {/* Live Telemetry Activity Graph */}
-      <div className="p-6 sm:p-8 rounded-3xl glass-window-apple border border-[#E8DFC8] shadow-gallery-card">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <div>
-            <h2 className="text-2xl font-serif italic font-bold text-[#1C1A18]">
-              Visitor & Conversion Trajectory
-            </h2>
-            <p className="text-xs text-[#5C554B] mt-0.5 font-normal">
-              Daily verified engagement signals logged via ethical waitlist beacon.
-            </p>
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION: My Applications Switcher & Status Grid
+         ───────────────────────────────────────────────────────────── */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Boxes className="w-4 h-4 text-[#C59341]" />
+            <h2 className="text-xl font-serif italic text-[#1C1A18] font-bold">My Applications</h2>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#FAF5ED] text-[#8F6522] border border-[#E8DFC8]">
+              {allApps.length} Registered
+            </span>
           </div>
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8]">
-            {(['7D', '30D', 'ALL'] as const).map((f) => (
-              <button
-                key={f}
-                onClick={() => setDateFilter(f)}
-                className={`px-3 py-1 rounded-lg text-xs font-mono font-bold transition-all ${
-                  dateFilter === f
-                    ? 'bg-[#1C1A18] text-[#FAF7F2] shadow-sm'
-                    : 'text-[#7D756C] hover:text-[#1C1A18]'
-                }`}
-              >
-                {f}
-              </button>
-            ))}
+          <Link to="/onboarding" className="text-xs font-semibold text-[#8F6522] hover:text-[#C59341] flex items-center gap-1">
+            <span>Register another</span>
+            <ArrowRight className="w-3 h-3" />
+          </Link>
+        </div>
+
+        {allApps.length === 0 ? (
+          <div className="p-10 rounded-[28px] border border-[#E8DFC8] bg-white text-center shadow-gallery-sm space-y-3">
+            <Boxes className="w-10 h-10 text-[#7D756C]/40 mx-auto" />
+            <h3 className="text-base font-serif italic text-[#1C1A18]">No Applications Yet</h3>
+            <p className="text-xs text-[#5C554B] max-w-md mx-auto">
+              Register your software or prototype to generate validation test assets and compute demand scores.
+            </p>
+            <Link to="/onboarding" className="btn-gold px-5 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shadow-gallery-sm">
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Application</span>
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {allApps.map((app) => {
+              const isSelected = app.id === activeApp.id;
+              const appScore = appScores[app.id];
+              return (
+                <div
+                  key={app.id}
+                  onClick={() => setActiveAppId(app.id)}
+                  className={`p-5 rounded-[24px] cursor-pointer transition-all relative overflow-hidden border ${
+                    isSelected
+                      ? 'border-2 border-[#C59341] bg-[#FAF5ED]/50 shadow-[0_15px_40px_-10px_rgba(197,147,65,0.25)]'
+                      : 'border-[#E8DFC8] bg-white hover:border-[#C59341]/60 shadow-gallery-sm'
+                  }`}
+                >
+                  {isSelected && (
+                    <div className="absolute top-3 right-3 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-[#C59341] text-white flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>ACTIVE</span>
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-3 mb-3">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1C1A18] to-[#34302C] text-[#D4A359] flex items-center justify-center font-bold text-sm shrink-0">
+                      {app.name.substring(0, 2).toUpperCase()}
+                    </div>
+                    <div className="pr-12">
+                      <h4 className="font-display font-bold text-base text-[#1C1A18] truncate">{app.name}</h4>
+                      <span className="text-[10px] font-mono uppercase text-[#7D756C]">{app.category || 'SaaS'}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#5C554B] line-clamp-2 mb-4 leading-relaxed font-light">
+                    {app.summary || 'Empirical demand testing active.'}
+                  </p>
+
+                  <div className="pt-3 border-t border-[#E8DFC8] flex items-center justify-between text-xs font-mono">
+                    <div>
+                      <span className="text-[10px] text-[#7D756C] block uppercase">DEMAND SCORE</span>
+                      <span className="font-bold text-sm text-[#1C1A18]">
+                        {appScore ? `${appScore.score_mid}/100` : 'Testing'}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-[#7D756C] block uppercase">CONFIDENCE</span>
+                      <span className="font-bold text-xs text-[#526647]">
+                        {appScore ? appScore.confidence : 'Pending'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION: Live Signals & Funnel for Active App
+         ───────────────────────────────────────────────────────────── */}
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-serif italic text-[#1C1A18] font-bold">
+              Active Telemetry: {activeApp.name}
+            </h2>
+            <p className="text-xs text-[#5C554B]">Streaming from database events (polling every 5s)</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#526647]">
+            <span className="w-2 h-2 rounded-full bg-[#2E7D52] animate-pulse" />
+            <span>LIVE SOCKET</span>
+          </span>
+        </div>
+
+        {/* 4 Metric Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="p-6 rounded-[24px] bg-white border border-[#E8DFC8] shadow-gallery-sm">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-mono uppercase text-[#7D756C] font-semibold">UNIQUE VISITORS</span>
+              <Users className="w-4 h-4 text-[#C59341]" />
+            </div>
+            <div className="text-3xl font-display font-extrabold text-[#1C1A18]">{visitors}</div>
+            <span className="text-[11px] text-[#7D756C] mt-1 block">
+              {visitors >= 30 ? '30+ threshold met' : `${30 - visitors} needed for Wilson CI`}
+            </span>
+          </div>
+
+          <div className="p-6 rounded-[24px] bg-white border border-[#E8DFC8] shadow-gallery-sm">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-mono uppercase text-[#7D756C] font-semibold">WAITLIST SIGNUPS</span>
+              <UserCheck className="w-4 h-4 text-[#2E7D52]" />
+            </div>
+            <div className="text-3xl font-display font-extrabold text-[#1C1A18]">{signups}</div>
+            <span className="text-[11px] text-[#2E7D52] font-semibold mt-1 block">
+              {waitlistRate}% Conversion Rate
+            </span>
+          </div>
+
+          <div className="p-6 rounded-[24px] bg-white border border-[#E8DFC8] shadow-gallery-sm">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-mono uppercase text-[#7D756C] font-semibold">PRICE INTEREST</span>
+              <MousePointerClick className="w-4 h-4 text-[#8F6522]" />
+            </div>
+            <div className="text-3xl font-display font-extrabold text-[#1C1A18]">{priceClicks}</div>
+            <span className="text-[11px] text-[#8F6522] font-semibold mt-1 block">
+              {priceClickRate}% of signups clicked pre-order
+            </span>
+          </div>
+
+          <div className="p-6 rounded-[24px] bg-white border border-[#E8DFC8] shadow-gallery-sm">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-mono uppercase text-[#7D756C] font-semibold">DEMAND SCORE</span>
+              <PieChart className="w-4 h-4 text-[#C59341]" />
+            </div>
+            <div className="text-3xl font-display font-extrabold text-[#1C1A18]">
+              {activeScore && activeScore.score_mid > 0 ? `${activeScore.score_mid}/100` : '—'}
+            </div>
+            <span className="text-[11px] text-[#7D756C] mt-1 block">
+              {activeScore ? `${activeScore.confidence} confidence` : 'Awaiting 30 visitors'}
+            </span>
           </div>
         </div>
 
-        <div className="h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={activityData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="viewsGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#C59341" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#C59341" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="signupsGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#526647" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#526647" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <XAxis dataKey="day" stroke="#B0A99D" fontSize={11} fontFamily="monospace" tickLine={false} />
-              <YAxis stroke="#B0A99D" fontSize={11} fontFamily="monospace" tickLine={false} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                  borderColor: '#E8DFC8',
-                  borderRadius: '16px',
-                  boxShadow: '0 12px 32px rgba(42, 39, 36, 0.1)',
-                  fontFamily: 'monospace',
-                  fontSize: '12px',
-                }}
-              />
-              <Area type="monotone" dataKey="views" stroke="#C59341" strokeWidth={2.5} fillOpacity={1} fill="url(#viewsGrad)" name="Visitors" />
-              <Area type="monotone" dataKey="signups" stroke="#526647" strokeWidth={2.5} fillOpacity={1} fill="url(#signupsGrad)" name="Signups" />
-            </AreaChart>
-          </ResponsiveContainer>
+        {/* Funnel & Recent Activity Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Conversion Funnel */}
+          <div className="p-7 rounded-[28px] bg-white border border-[#E8DFC8] shadow-gallery-sm space-y-4">
+            <h3 className="text-lg font-serif italic text-[#1C1A18] font-bold">Conversion Funnel Progression</h3>
+            <p className="text-xs text-[#5C554B]">
+              Real drop-off progression from audience to verified interest.
+            </p>
+            <div className="space-y-3 pt-2">
+              {funnelData.map((item, idx) => {
+                const maxVal = Math.max(funnelData[0].count, 1);
+                const pct = Math.min(100, Math.max(4, Math.round((item.count / maxVal) * 100)));
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono">
+                      <span className="text-[#5C554B]">{item.stage}</span>
+                      <span className="font-bold text-[#1C1A18]">{item.count.toLocaleString()}</span>
+                    </div>
+                    <div className="h-3 w-full rounded-full bg-[#FAF7F2] overflow-hidden border border-[#E8DFC8]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#C59341] to-[#8F6522] transition-all duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Recent Events Log */}
+          <div className="p-7 rounded-[28px] bg-white border border-[#E8DFC8] shadow-gallery-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-serif italic text-[#1C1A18] font-bold">Recent Telemetry Events</h3>
+              <span className="text-[10px] font-mono text-[#7D756C]">Latest {metrics.recent_events?.length || 0}</span>
+            </div>
+
+            {(!metrics.recent_events || metrics.recent_events.length === 0) ? (
+              <div className="p-8 text-center rounded-2xl bg-[#FAF7F2] border border-[#E8DFC8] text-xs font-mono text-[#7D756C] space-y-1">
+                <Clock className="w-5 h-5 mx-auto text-[#7D756C]/50 mb-1" />
+                <p>No telemetry events logged yet.</p>
+                <p className="text-[11px] text-[#8F6522]">Share /l/{activeApp.id} to capture live views and signups.</p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1 text-xs font-mono">
+                {metrics.recent_events.map((evt: any, i: number) => (
+                  <div
+                    key={evt.id || i}
+                    className="p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8] flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          evt.type === 'signup'
+                            ? 'bg-[#2E7D52]'
+                            : evt.type === 'price_click'
+                            ? 'bg-[#C59341]'
+                            : evt.type === 'inquiry'
+                            ? 'bg-[#8F6522]'
+                            : 'bg-[#5C554B]'
+                        }`}
+                      />
+                      <span className="font-semibold uppercase text-[#1C1A18]">{evt.type}</span>
+                      {evt.country && (
+                        <span className="px-1.5 py-0.2 rounded text-[10px] bg-white border border-[#E8DFC8] text-[#5C554B]">
+                          {evt.country}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-[#7D756C]">
+                      {evt.created_at ? new Date(evt.created_at).toLocaleTimeString() : 'Just now'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

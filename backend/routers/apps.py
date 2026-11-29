@@ -1,7 +1,8 @@
 import json
+import time
 import uuid
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from db import get_conn
@@ -18,6 +19,23 @@ from routers.scoring import get_latest_demand_score
 
 router = APIRouter(prefix="/apps", tags=["apps"])
 
+# Simple in-memory rate limiter per IP for expensive operations
+_RATE_LIMITS: Dict[str, float] = {}
+
+
+def check_rate_limit(request: Request, min_interval_seconds: float = 1.0):
+    client_ip = request.client.host if request.client else "unknown"
+    if client_ip == "testclient" or os.getenv("TESTING") == "true":
+        return
+    now = time.time()
+    last = _RATE_LIMITS.get(client_ip, 0.0)
+    if now - last < min_interval_seconds:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait a moment before trying again.",
+        )
+    _RATE_LIMITS[client_ip] = now
+
 
 def serialize_app(row: Any) -> Dict[str, Any]:
     raw_features = row["features"] if "features" in row.keys() else None
@@ -33,7 +51,7 @@ def serialize_app(row: Any) -> Dict[str, Any]:
 
     return {
         "id": str(row["id"]),
-        "owner_id": str(row["owner_id"]) if row["owner_id"] else "user-builder-1",
+        "owner_id": str(row["owner_id"]) if row["owner_id"] else "",
         "name": str(row["name"]),
         "url": str(row["url"]) if row["url"] else "",
         "summary": str(row["summary"]) if row["summary"] else "",
@@ -45,6 +63,11 @@ def serialize_app(row: Any) -> Dict[str, Any]:
         "status": str(row["status"]) if row["status"] else "draft",
         "category": str(row["category"]) if "category" in row.keys() and row["category"] else "Productivity & SaaS",
         "created_at": str(row["created_at"]) if "created_at" in row.keys() and row["created_at"] else "",
+        "ad_impressions": int(row["ad_impressions"]) if "ad_impressions" in row.keys() and row["ad_impressions"] is not None else 0,
+        "outreach_sent": int(row["outreach_sent"]) if "outreach_sent" in row.keys() and row["outreach_sent"] is not None else 0,
+        "outreach_replies": int(row["outreach_replies"]) if "outreach_replies" in row.keys() and row["outreach_replies"] is not None else 0,
+        "market_discussions": int(row["market_discussions"]) if "market_discussions" in row.keys() and row["market_discussions"] is not None else 0,
+        "competitor_count": int(row["competitor_count"]) if "competitor_count" in row.keys() and row["competitor_count"] is not None else 0,
     }
 
 
@@ -59,36 +82,46 @@ def get_app_or_404(conn, app_id: str) -> dict:
 
 
 class AppCreate(BaseModel):
-    owner_id: Optional[str] = "user-builder-1"
-    name: str
-    url: Optional[str] = ""
-    summary: Optional[str] = ""
-    target_user: Optional[str] = ""
+    owner_id: Optional[str] = None
+    name: str = Field(..., max_length=200)
+    url: Optional[str] = Field(default="", max_length=500)
+    summary: Optional[str] = Field(default="", max_length=2000)
+    target_user: Optional[str] = Field(default="", max_length=500)
     features: Optional[Any] = []
     price: Optional[float] = 499.0
     reachable_audience: Optional[int] = 5000
     margin: Optional[float] = 0.60
     status: Optional[str] = "draft"
     category: Optional[str] = "Productivity & SaaS"
+    ad_impressions: Optional[int] = None
+    outreach_sent: Optional[int] = None
+    outreach_replies: Optional[int] = None
+    market_discussions: Optional[int] = None
+    competitor_count: Optional[int] = None
 
 
 class AppPatch(BaseModel):
-    name: Optional[str] = None
-    url: Optional[str] = None
-    summary: Optional[str] = None
-    target_user: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=200)
+    url: Optional[str] = Field(default=None, max_length=500)
+    summary: Optional[str] = Field(default=None, max_length=2000)
+    target_user: Optional[str] = Field(default=None, max_length=500)
     features: Optional[Any] = None
     price: Optional[float] = None
     reachable_audience: Optional[int] = None
     margin: Optional[float] = None
     status: Optional[str] = None
     category: Optional[str] = None
+    ad_impressions: Optional[int] = None
+    outreach_sent: Optional[int] = None
+    outreach_replies: Optional[int] = None
+    market_discussions: Optional[int] = None
+    competitor_count: Optional[int] = None
 
 
 class IntakeRequest(BaseModel):
-    url: Optional[str] = None
-    description: Optional[str] = None
-    raw_text: Optional[str] = None
+    url: Optional[str] = Field(default=None, max_length=500)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    raw_text: Optional[str] = Field(default=None, max_length=5000)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -102,12 +135,13 @@ def create_app(body: AppCreate):
             """
             INSERT INTO apps (
                 id, owner_id, name, url, summary, target_user,
-                features, price, reachable_audience, margin, status, category
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                features, price, reachable_audience, margin, status, category,
+                ad_impressions, outreach_sent, outreach_replies, market_discussions, competitor_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 app_id,
-                body.owner_id or "user-builder-1",
+                body.owner_id or "",
                 body.name,
                 body.url or "",
                 body.summary or "",
@@ -118,6 +152,11 @@ def create_app(body: AppCreate):
                 body.margin if body.margin is not None else 0.60,
                 body.status or "draft",
                 body.category or "Productivity & SaaS",
+                body.ad_impressions or 0,
+                body.outreach_sent or 0,
+                body.outreach_replies or 0,
+                body.market_discussions or 0,
+                body.competitor_count or 0,
             ),
         )
         conn.commit()
@@ -211,6 +250,21 @@ def update_app(app_id: str, body: AppPatch):
         if body.category is not None:
             updates.append("category = ?")
             params.append(body.category)
+        if body.ad_impressions is not None:
+            updates.append("ad_impressions = ?")
+            params.append(body.ad_impressions)
+        if body.outreach_sent is not None:
+            updates.append("outreach_sent = ?")
+            params.append(body.outreach_sent)
+        if body.outreach_replies is not None:
+            updates.append("outreach_replies = ?")
+            params.append(body.outreach_replies)
+        if body.market_discussions is not None:
+            updates.append("market_discussions = ?")
+            params.append(body.market_discussions)
+        if body.competitor_count is not None:
+            updates.append("competitor_count = ?")
+            params.append(body.competitor_count)
 
         if updates:
             params.append(str(app_id))
@@ -224,7 +278,8 @@ def update_app(app_id: str, body: AppPatch):
 
 
 @router.post("/intake")
-def extract_intake_only(body: IntakeRequest):
+def extract_intake_only(body: IntakeRequest, request: Request):
+    check_rate_limit(request, min_interval_seconds=1.0)
     url = body.url
     description = body.description or body.raw_text
 
@@ -236,15 +291,18 @@ def extract_intake_only(body: IntakeRequest):
             detail=str(ue),
         )
     except LLMServiceError as le:
+        detail_msg = str(le)
+        status_code = status.HTTP_503_SERVICE_UNAVAILABLE if "not configured" in detail_msg.lower() else status.HTTP_502_BAD_GATEWAY
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(le),
+            status_code=status_code,
+            detail=detail_msg,
         )
     return extracted
 
 
 @router.post("/{app_id}/intake")
-def run_intake(app_id: str, body: IntakeRequest):
+def run_intake(app_id: str, body: IntakeRequest, request: Request):
+    check_rate_limit(request, min_interval_seconds=1.0)
     conn = get_conn()
     try:
         app = get_app_or_404(conn, app_id)
@@ -259,9 +317,11 @@ def run_intake(app_id: str, body: IntakeRequest):
                 detail=str(ue),
             )
         except LLMServiceError as le:
+            detail_msg = str(le)
+            status_code = status.HTTP_503_SERVICE_UNAVAILABLE if "not configured" in detail_msg.lower() else status.HTTP_502_BAD_GATEWAY
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=str(le),
+                status_code=status_code,
+                detail=detail_msg,
             )
 
         features_json = json.dumps(extracted["features"])
@@ -292,16 +352,19 @@ def run_intake(app_id: str, body: IntakeRequest):
 
 
 @router.post("/{app_id}/generate")
-def run_generate(app_id: str):
+def run_generate(app_id: str, request: Request):
+    check_rate_limit(request, min_interval_seconds=2.0)
     conn = get_conn()
     try:
         app = get_app_or_404(conn, app_id)
         try:
             mktg = generate_marketing(app)
         except LLMServiceError as le:
+            detail_msg = str(le)
+            status_code = status.HTTP_503_SERVICE_UNAVAILABLE if "not configured" in detail_msg.lower() else status.HTTP_502_BAD_GATEWAY
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=str(le),
+                status_code=status_code,
+                detail=detail_msg,
             )
 
         # Replace older variants for that app
@@ -338,7 +401,8 @@ def run_generate(app_id: str):
 
 
 @router.post("/{app_id}/resonance")
-def run_resonance_endpoint(app_id: str):
+def run_resonance_endpoint(app_id: str, request: Request):
+    check_rate_limit(request, min_interval_seconds=2.0)
     conn = get_conn()
     try:
         app = get_app_or_404(conn, app_id)
@@ -370,9 +434,11 @@ def run_resonance_endpoint(app_id: str):
         try:
             all_ratings, variant_means = run_resonance(app, ads)
         except LLMServiceError as le:
+            detail_msg = str(le)
+            status_code = status.HTTP_503_SERVICE_UNAVAILABLE if "not configured" in detail_msg.lower() else status.HTTP_502_BAD_GATEWAY
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=str(le),
+                status_code=status_code,
+                detail=detail_msg,
             )
 
         # Clear older ratings for this app's variants
@@ -546,5 +612,220 @@ def get_app_matches(app_id: str):
             })
 
         return results
+    finally:
+        conn.close()
+
+
+@router.get("/{app_id}/validation")
+def get_app_validation(app_id: str):
+    conn = get_conn()
+    try:
+        app_raw = get_app_or_404(conn, app_id)
+        app_dict = serialize_app(app_raw)
+
+        # 1. Landing generated
+        landing_row = conn.execute(
+            "SELECT content FROM variants WHERE app_id = ? AND kind = 'landing' ORDER BY rowid DESC LIMIT 1",
+            (str(app_id),)
+        ).fetchone()
+        landing_content = None
+        if landing_row and landing_row["content"]:
+            try:
+                landing_content = json.loads(landing_row["content"])
+            except Exception:
+                pass
+
+        has_landing = landing_content is not None
+
+        # 2. Fake-door disclosure check
+        price_button = (landing_content.get("price_button_text") or "") if landing_content else ""
+        has_disclosure = False
+        if landing_content:
+            text_corpus = f"{price_button} {landing_content.get('cta_text', '')} {landing_content.get('subheadline', '')}".lower()
+            if any(term in text_corpus for term in ["pre-order", "launch soon", "early access", "waitlist", "pre-launch", "not available"]):
+                has_disclosure = True
+
+        # 3. Privacy line present
+        benefits_text = " ".join(landing_content.get("benefits", [])).lower() if landing_content else ""
+        has_privacy = "privacy" in benefits_text or "zero-retention" in benefits_text or "secure" in benefits_text
+
+        # 4. Tracking active (events in last 24h or total events)
+        try:
+            recent_event = conn.execute(
+                """
+                SELECT COUNT(*) as count FROM events 
+                WHERE app_id = ? AND created_at >= datetime('now', '-24 hours')
+                """,
+                (str(app_id),)
+            ).fetchone()
+            recent_count = recent_event["count"] if recent_event else 0
+        except Exception:
+            recent_count = 0
+
+        total_events_row = conn.execute("SELECT COUNT(*) as count FROM events WHERE app_id = ?", (str(app_id),)).fetchone()
+        total_events = total_events_row["count"] if total_events_row else 0
+        tracking_active = recent_count > 0 or total_events > 0
+
+        # 5. Sample size >= 30 unique visitors
+        unique_visitors_row = conn.execute(
+            "SELECT COUNT(DISTINCT visitor_id) as count FROM events WHERE app_id = ? AND visitor_id IS NOT NULL",
+            (str(app_id),)
+        ).fetchone()
+        unique_visitors = unique_visitors_row["count"] if unique_visitors_row else 0
+        sample_size_pass = unique_visitors >= 30
+
+        # 6. At least 2 traffic sources / variants
+        variant_sources_row = conn.execute(
+            "SELECT COUNT(DISTINCT variant_id) as count FROM events WHERE app_id = ? AND variant_id IS NOT NULL",
+            (str(app_id),)
+        ).fetchone()
+        variant_sources = variant_sources_row["count"] if variant_sources_row else 0
+        traffic_sources_pass = variant_sources >= 2 or unique_visitors >= 50
+
+        # 7. Duplicate signup rate sane (<= 25%)
+        signup_stats = conn.execute(
+            """
+            SELECT 
+                COUNT(*) as total_signups,
+                COUNT(DISTINCT email) as unique_emails
+            FROM waitlist WHERE app_id = ?
+            """,
+            (str(app_id),)
+        ).fetchone()
+        tot_signups = signup_stats["total_signups"] if signup_stats else 0
+        uniq_emails = signup_stats["unique_emails"] if signup_stats else 0
+        dup_rate = ((tot_signups - uniq_emails) / tot_signups) if tot_signups > 0 else 0.0
+        dup_rate_pass = dup_rate <= 0.25
+
+        # 8. Manual inputs filled
+        has_impressions = (app_dict.get("ad_impressions") or 0) > 0
+        has_discussions = (app_dict.get("market_discussions") or 0) > 0
+        has_competitors = (app_dict.get("competitor_count") or 0) > 0
+        manual_inputs_filled = has_impressions and (has_discussions or has_competitors)
+
+        checks = [
+            {
+                "id": "landing_generated",
+                "label": "Public Demand Landing Page",
+                "status": "pass" if has_landing else "fail",
+                "detail": f"Landing page published and accessible at /l/{app_id}" if has_landing else "No landing page generated yet. Run generation in Studio."
+            },
+            {
+                "id": "fake_door_disclosure",
+                "label": "Fake-Door Pre-Order Disclosure",
+                "status": "pass" if has_disclosure else ("warn" if has_landing else "fail"),
+                "detail": "Ethical pricing button disclaims pre-launch intent with zero payment taken." if has_disclosure else "Ensure pricing CTA communicates pre-launch status without capturing unearned funds."
+            },
+            {
+                "id": "privacy_guarantee",
+                "label": "Deterministic Privacy Guarantee",
+                "status": "pass" if has_privacy else "warn",
+                "detail": "Data retention and privacy guarantees explicitly stated on demand test." if has_privacy else "Add zero-retention / privacy terms to landing benefits."
+            },
+            {
+                "id": "tracking_active",
+                "label": "Real-Time Telemetry Stream",
+                "status": "pass" if tracking_active else "fail",
+                "detail": f"Telemetry active ({recent_count} events in last 24h, {total_events} all-time)." if tracking_active else "No telemetry events recorded yet. Share your test link."
+            },
+            {
+                "id": "sample_size",
+                "label": "Wilson Statistical Minimum (N >= 30)",
+                "status": "pass" if sample_size_pass else ("warn" if unique_visitors > 0 else "fail"),
+                "detail": f"{unique_visitors} unique visitors recorded (>= 30 required for verified Wilson score)." if sample_size_pass else f"Currently {unique_visitors}/30 visitors. Wilson 95% CI is unconfirmed until 30 visitors are logged."
+            },
+            {
+                "id": "traffic_sources",
+                "label": "Independent Traffic Diversification",
+                "status": "pass" if traffic_sources_pass else "warn",
+                "detail": f"{max(variant_sources, 1)} independent traffic angles tested." if traffic_sources_pass else "Diversify traffic by deploying ad variations across multiple channels."
+            },
+            {
+                "id": "duplicate_signups",
+                "label": "Waitlist Deduplication Integrity",
+                "status": "pass" if dup_rate_pass else "warn",
+                "detail": f"Clean email distribution ({(dup_rate*100):.1f}% duplicate rate)." if dup_rate_pass else f"Elevated duplicate signups ({(dup_rate*100):.1f}%). Deduplication filter active."
+            },
+            {
+                "id": "manual_inputs",
+                "label": "Off-Page Context Telemetry",
+                "status": "pass" if manual_inputs_filled else "warn",
+                "detail": f"Manual metrics verified: {app_dict.get('ad_impressions', 0)} impressions, {app_dict.get('competitor_count', 0)} competitors." if manual_inputs_filled else "Fill manual metrics (impressions, discussions, competitors) in Settings to calibrate market pull."
+            }
+        ]
+
+        fails = [c for c in checks if c["status"] == "fail"]
+        warns = [c for c in checks if c["status"] == "warn"]
+        if not sample_size_pass or len(fails) > 0:
+            overall_status = "insufficient" if unique_visitors < 30 else "conditional"
+        elif len(warns) > 0:
+            overall_status = "conditional"
+        else:
+            overall_status = "valid"
+
+        return {
+            "app_id": str(app_id),
+            "status": overall_status,
+            "checks": checks,
+            "unique_visitors": unique_visitors,
+            "total_events": total_events,
+            "validity_percentage": round(((len(checks) - len(fails) - len(warns)*0.5) / len(checks)) * 100),
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/{app_id}/geo")
+def get_app_geo(app_id: str):
+    conn = get_conn()
+    try:
+        get_app_or_404(conn, app_id)
+
+        rows = conn.execute(
+            """
+            SELECT 
+                country,
+                COUNT(CASE WHEN type = 'view' THEN 1 END) as views,
+                COUNT(CASE WHEN type = 'signup' THEN 1 END) as signups,
+                COUNT(CASE WHEN type = 'price_click' THEN 1 END) as price_clicks
+            FROM events
+            WHERE app_id = ? AND country IS NOT NULL AND country != ''
+            GROUP BY country
+            ORDER BY views DESC
+            """,
+            (str(app_id),)
+        ).fetchall()
+
+        COUNTRY_NAMES = {
+            "US": "United States", "IN": "India", "GB": "United Kingdom",
+            "DE": "Germany", "FR": "France", "CA": "Canada", "AU": "Australia",
+            "SG": "Singapore", "JP": "Japan", "NL": "Netherlands", "BR": "Brazil",
+            "ES": "Spain", "IT": "Italy", "SE": "Sweden", "CH": "Switzerland",
+            "AE": "United Arab Emirates", "IL": "Israel", "KR": "South Korea"
+        }
+
+        countries = []
+        for r in rows:
+            c_code = str(r["country"]).upper()
+            v = int(r["views"])
+            s = int(r["signups"])
+            p = int(r["price_clicks"])
+            rate = round((s / v) * 100, 1) if v > 0 else 0.0
+            countries.append({
+                "country": c_code,
+                "name": COUNTRY_NAMES.get(c_code, c_code),
+                "views": v,
+                "signups": s,
+                "price_clicks": p,
+                "waitlist_rate": rate,
+            })
+
+        total_events = sum(c["views"] + c["signups"] + c["price_clicks"] for c in countries)
+        return {
+            "app_id": str(app_id),
+            "countries": countries,
+            "total_countries": len(countries),
+            "total_geo_events": total_events,
+        }
     finally:
         conn.close()

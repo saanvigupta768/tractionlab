@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { CreationAdamHero } from '../../components/hero/CreationAdamHero';
 import { GlobalIntelligenceHUD } from '../../components/globe/GlobalIntelligenceHUD';
 import aiStudioHandshakeBg from '../../assets/ai-studio-handshake-bg.jpg';
 import referenceArtBg from '../../assets/creation-reference-art.jpg';
+import { api } from '../../api/client';
+import { AppProduct, SystemStats } from '../../types';
 import {
   ArrowRight,
   Sparkles,
@@ -20,6 +22,22 @@ import {
 } from 'lucide-react';
 
 export const HomePage: React.FC = () => {
+  const [featuredApp, setFeaturedApp] = useState<AppProduct | null>(null);
+  const [stats, setStats] = useState<SystemStats | null>(null);
+
+  useEffect(() => {
+    api.getApps()
+      .then((apps) => {
+        if (apps && apps.length > 0) {
+          setFeaturedApp(apps[0]);
+        }
+      })
+      .catch(() => {});
+    api.getSystemStats()
+      .then((st) => setStats(st))
+      .catch(() => {});
+  }, []);
+
   return (
     <div className="relative bg-[#FAF7F2] text-[#1C1A18] selection:bg-[#C59341]/25 selection:text-[#1C1A18] min-h-screen">
       
@@ -46,7 +64,7 @@ export const HomePage: React.FC = () => {
             </p>
           </div>
           <Link
-            to="/market-intelligence"
+            to="/studio?tab=market"
             className="group inline-flex items-center gap-2 px-6 py-3 rounded-full btn-gallery-secondary text-sm font-semibold shadow-gallery-sm"
           >
             <span>Launch telemetry suite</span>
@@ -324,41 +342,59 @@ export const HomePage: React.FC = () => {
           </Link>
         </div>
 
-        {/* Featured App Showcase Card */}
+        {/* Featured App Showcase Card — real data from GET /api/apps */}
         <div className="p-8 md:p-12 rounded-[28px] border border-[#E8DFC8] bg-white shadow-gallery-card flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-          <div className="max-w-2xl">
-            <div className="flex items-center gap-3 mb-3">
-              <span className="px-3 py-1 rounded-full text-[10px] font-mono bg-[#FAF5ED] text-[#8F6522] border border-[#C59341]/40 font-semibold tracking-wider">
-                CERTIFIED DEMAND TESTED
-              </span>
-              <span className="text-xs text-[#7D756C] font-mono">Productivity & Finance</span>
+          {featuredApp ? (
+            <>
+              <div className="max-w-2xl">
+                <div className="flex items-center gap-3 mb-3">
+                  <span className="px-3 py-1 rounded-full text-[10px] font-mono bg-[#FAF5ED] text-[#8F6522] border border-[#C59341]/40 font-semibold tracking-wider">
+                    CERTIFIED DEMAND TESTED
+                  </span>
+                  <span className="text-xs text-[#7D756C] font-mono">{featuredApp.category || 'General'}</span>
+                </div>
+                <h3 className="text-3xl font-serif italic text-[#1C1A18]">{featuredApp.name}</h3>
+                <p className="text-sm text-[#5C554B] mt-2.5 leading-relaxed font-light">
+                  {featuredApp.pitch || 'A verified demand-tested application available in the marketplace.'}
+                </p>
+                <div className="flex flex-wrap gap-4 mt-6 text-xs font-mono text-[#7D756C]">
+                  <span>Visitors: <strong className="text-[#1C1A18]">{featuredApp.visitors || 0}</strong></span>
+                  <span className="text-[#E8DFC8]">|</span>
+                  <span>Signups: <strong className="text-[#1C1A18]">{featuredApp.signups || 0}</strong></span>
+                  {featuredApp.price_clicks !== undefined && featuredApp.price_clicks !== null && (
+                    <>
+                      <span className="text-[#E8DFC8]">|</span>
+                      <span>Price Clicks: <strong className="text-[#8F6522]">{featuredApp.price_clicks}</strong></span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+                <Link
+                  to={`/apps/${featuredApp.id}/listing`}
+                  className="w-full sm:w-auto px-6 py-3 rounded-full btn-gallery-secondary text-sm font-semibold text-center shadow-gallery-sm"
+                >
+                  Inspect Proof Badge
+                </Link>
+                <Link
+                  to="/marketplace"
+                  className="w-full sm:w-auto px-6 py-3 rounded-full btn-gold text-sm font-semibold text-center shadow-gallery-sm"
+                >
+                  Browse Marketplace
+                </Link>
+              </div>
+            </>
+          ) : (
+            <div className="w-full text-center py-10">
+              <p className="text-sm text-[#7D756C] font-light">
+                No verified listings yet.{' '}
+                <Link to="/onboarding" className="text-[#8F6522] font-semibold hover:underline">
+                  Validate your first app
+                </Link>{' '}
+                to become the first featured listing.
+              </p>
             </div>
-            <h3 className="text-3xl font-serif italic text-[#1C1A18]">DocuFlow AI</h3>
-            <p className="text-sm text-[#5C554B] mt-2.5 leading-relaxed font-light">
-              Autonomous document extraction and invoice reconciliation API for SMB finance teams. Verified 12% waitlist conversion & 6 real-world price interest clicks.
-            </p>
-            <div className="flex flex-wrap gap-4 mt-6 text-xs font-mono text-[#7D756C]">
-              <span>Score: <strong className="text-[#1C1A18]">77/100</strong> (Medium Conf)</span>
-              <span className="text-[#E8DFC8]">|</span>
-              <span>Reachable Audience: <strong className="text-[#1C1A18]">5,000 Verified</strong></span>
-              <span className="text-[#E8DFC8]">|</span>
-              <span>Valuation: <strong className="text-[#8F6522]">₹58k – ₹9.5L</strong></span>
-            </div>
-          </div>
-          <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
-            <Link
-              to="/apps/app-strong-demand/listing"
-              className="w-full sm:w-auto px-6 py-3 rounded-full btn-gallery-secondary text-sm font-semibold text-center shadow-gallery-sm"
-            >
-              Inspect Proof Badge
-            </Link>
-            <Link
-              to="/marketplace"
-              className="w-full sm:w-auto px-6 py-3 rounded-full btn-gold text-sm font-semibold text-center shadow-gallery-sm"
-            >
-              Post Buyer Need
-            </Link>
-          </div>
+          )}
         </div>
       </section>
 
@@ -451,10 +487,10 @@ export const HomePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-8 font-mono text-[11px] tracking-wider uppercase">
-            <Link to="/market-intelligence" className="hover:text-[#1C1A18] transition-colors">Global Intel</Link>
+            <Link to="/studio?tab=market" className="hover:text-[#1C1A18] transition-colors">Global Intel</Link>
             <Link to="/marketplace" className="hover:text-[#1C1A18] transition-colors">Marketplace</Link>
             <Link to="/settings" className="hover:text-[#1C1A18] transition-colors">API Contract</Link>
-            <Link to="/l/app-strong-demand" className="hover:text-[#C59341] transition-colors">Sample Landing</Link>
+            <Link to="/onboarding" className="hover:text-[#C59341] transition-colors">Get Started</Link>
           </div>
         </div>
       </footer>

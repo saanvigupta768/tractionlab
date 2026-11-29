@@ -153,6 +153,8 @@ activemq-data/
 node_modules/
 dist/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 .DS_Store
 

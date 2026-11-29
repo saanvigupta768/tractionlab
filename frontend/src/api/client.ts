@@ -7,6 +7,13 @@ import {
   AdVariantContent,
   PersonaRating,
   EventRecord,
+  AppValidationResult,
+  AppGeoResult,
+  WatchlistItem,
+  InquiryItem,
+  BuyerOverview,
+  SystemStats,
+  User,
 } from '../types';
 import {
   SEED_APPS,
@@ -19,9 +26,28 @@ import {
   SEED_MATCHES,
 } from './seedData';
 
-const rawBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
+const rawBase = import.meta.env.VITE_API_BASE_URL || '/api';
 const BASE_URL = rawBase.endsWith('/api') ? rawBase : `${rawBase.replace(/\/$/, '')}/api`;
 const DEMO_MODE = import.meta.env.VITE_ENABLE_DEMO_MODE === 'true';
+
+let _demoModeTriggered = false;
+const _demoListeners: Array<(active: boolean) => void> = [];
+
+export const isDemoModeActive = () => _demoModeTriggered;
+export const onDemoModeChange = (listener: (active: boolean) => void) => {
+  _demoListeners.push(listener);
+  return () => {
+    const idx = _demoListeners.indexOf(listener);
+    if (idx !== -1) _demoListeners.splice(idx, 1);
+  };
+};
+
+function markDemoModeActive() {
+  if (!_demoModeTriggered) {
+    _demoModeTriggered = true;
+    _demoListeners.forEach((fn) => fn(true));
+  }
+}
 
 class ApiClient {
   private async request<T>(
@@ -29,11 +55,6 @@ class ApiClient {
     options: RequestInit = {},
     fallbackData?: T
   ): Promise<T> {
-    if (DEMO_MODE && fallbackData !== undefined) {
-      // In demo mode or offline, use verified isolated fallback
-      return fallbackData;
-    }
-
     try {
       const response = await fetch(`${BASE_URL}${endpoint}`, {
         ...options,
@@ -50,8 +71,10 @@ class ApiClient {
 
       return await response.json();
     } catch (err) {
-      if (fallbackData !== undefined) {
-        console.warn(`[TractionLab API] Endpoint ${endpoint} failed, utilizing isolated mock adapter.`, err);
+      // ONLY use offline fallback when DEMO_MODE is explicitly enabled AND fetch fails
+      if (DEMO_MODE && fallbackData !== undefined) {
+        console.warn(`[TractionLab Demo Adapter] Fallback active for ${endpoint}:`, err);
+        markDemoModeActive();
         return fallbackData;
       }
       throw err;
@@ -91,7 +114,7 @@ class ApiClient {
   async createApp(payload: Partial<AppProduct>): Promise<AppProduct> {
     const fallback: AppProduct = {
       id: `app-${Date.now()}`,
-      owner_id: 'user-builder-1',
+      owner_id: payload.owner_id || '',
       name: payload.name || 'Untitled App',
       url: payload.url || '',
       summary: payload.summary || '',
@@ -114,7 +137,7 @@ class ApiClient {
   // POST /apps/intake
   async extractIntake(url?: string, description?: string): Promise<Partial<AppProduct>> {
     const fallback: Partial<AppProduct> = {
-      name: 'Custom Vibe App',
+      name: 'Custom Product Concept',
       category: 'Productivity & SaaS',
       summary: description || 'Autonomous workflow assistant',
       target_user: 'Indie software engineers, creators, and remote tech founders',
@@ -137,9 +160,9 @@ class ApiClient {
   // POST /apps/{id}/intake (F1)
   async runIntake(appId: string, payload: { url?: string; description?: string }): Promise<Partial<AppProduct>> {
     const fallback: Partial<AppProduct> = {
-      name: 'DocuFlow AI',
+      name: 'Custom Product Concept',
       category: 'Productivity & Finance',
-      summary: 'Autonomous document extraction and invoice reconciliation API for SMB finance teams.',
+      summary: payload.description || 'Autonomous document extraction and invoice reconciliation API for SMB finance teams.',
       target_user: 'B2B finance managers, accounting firms, and freelance bookkeepers',
       features: [
         'Multi-format PDF & invoice OCR extraction',
@@ -188,20 +211,37 @@ class ApiClient {
     }, fallback);
   }
 
+  // GET /l/{app_id}
+  async getLandingData(appId: string): Promise<{
+    app: AppProduct;
+    landing: LandingContent;
+    variant_id: string;
+  }> {
+    const fallbackApp = SEED_APPS.find((a) => a.id === appId) || SEED_APPS[0];
+    const fallbackLanding = SEED_LANDING_CONTENT[appId] || SEED_LANDING_CONTENT['app-strong-demand'];
+    return this.request(`/l/${appId}`, {
+      method: 'GET',
+    }, {
+      app: fallbackApp,
+      landing: fallbackLanding,
+      variant_id: `var-${appId}-demo`,
+    });
+  }
+
   // POST /l/{app_id}/signup
-  async signupWaitlist(appId: string, email: string): Promise<{ success: boolean }> {
+  async signupWaitlist(appId: string, email: string): Promise<{ success: boolean; message?: string }> {
     return this.request(`/l/${appId}/signup`, {
       method: 'POST',
       body: JSON.stringify({ email }),
-    }, { success: true });
+    }, { success: true, message: "Added to waitlist (demo mode)" });
   }
 
   // POST /l/{app_id}/price-click
-  async recordPriceClick(appId: string, visitorId?: string): Promise<{ success: boolean }> {
+  async recordPriceClick(appId: string, visitorId?: string): Promise<{ success: boolean; message?: string }> {
     return this.request(`/l/${appId}/price-click`, {
       method: 'POST',
       body: JSON.stringify({ visitor_id: visitorId || 'anon-visitor' }),
-    }, { success: true });
+    }, { success: true, message: "Price click recorded (demo mode)" });
   }
 
   // POST /events
@@ -236,11 +276,19 @@ class ApiClient {
     }, { app, score });
   }
 
+  // GET /needs
+  async listNeeds(buyerId?: string): Promise<BuyerNeed[]> {
+    const qs = buyerId ? `?buyer_id=${encodeURIComponent(buyerId)}` : '';
+    return this.request(`/needs${qs}`, {
+      method: 'GET',
+    }, SEED_BUYER_NEEDS);
+  }
+
   // POST /needs (F9)
   async createBuyerNeed(payload: Partial<BuyerNeed>): Promise<BuyerNeed> {
     const fallback: BuyerNeed = {
       id: `need-${Date.now()}`,
-      buyer_id: payload.buyer_id || 'buyer-1',
+      buyer_id: payload.buyer_id || '',
       text: payload.text || '',
       budget_min: payload.budget_min || 100000,
       budget_max: payload.budget_max || 500000,
@@ -266,6 +314,191 @@ class ApiClient {
     return this.request(`/apps/${appId}/matches`, {
       method: 'GET',
     }, SEED_MATCHES.filter((m) => m.app_id === appId));
+  }
+
+  // GET /config
+  async getConfig(): Promise<any> {
+    return this.request('/config', {
+      method: 'GET',
+    });
+  }
+
+  // GET /apps/{id}/metrics
+  async getAppMetrics(appId: string): Promise<any> {
+    const fallback = {
+      visitors: 0,
+      signups: 0,
+      price_clicks: 0,
+      ad_clicks: 0,
+      replies: 0,
+      waitlist_rate: 0,
+      price_click_rate: 0,
+      daily: [],
+      recent_events: [],
+    };
+    return this.request(`/apps/${appId}/metrics`, {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // GET /apps/{id}/validation
+  async getValidation(appId: string): Promise<AppValidationResult> {
+    const fallback: AppValidationResult = {
+      app_id: appId,
+      status: 'conditional',
+      checks: [
+        { id: 'landing_generated', label: 'Public Demand Landing Page', status: 'pass', detail: 'Landing page configured.' },
+        { id: 'fake_door_disclosure', label: 'Fake-Door Pre-Order Disclosure', status: 'pass', detail: 'Pre-order intent disclaimed.' },
+        { id: 'privacy_guarantee', label: 'Deterministic Privacy Guarantee', status: 'pass', detail: 'Zero-retention privacy policy present.' },
+        { id: 'tracking_active', label: 'Real-Time Telemetry Stream', status: 'pass', detail: 'Telemetry active.' },
+        { id: 'sample_size', label: 'Wilson Statistical Minimum (N >= 30)', status: 'warn', detail: 'Statistical threshold pending.' },
+        { id: 'traffic_sources', label: 'Independent Traffic Diversification', status: 'pass', detail: 'Multi-channel attribution active.' },
+        { id: 'duplicate_signups', label: 'Waitlist Deduplication Integrity', status: 'pass', detail: 'Deduplication filter active.' },
+        { id: 'manual_inputs', label: 'Off-Page Context Telemetry', status: 'pass', detail: 'Manual metrics recorded.' },
+      ],
+      unique_visitors: 24,
+      total_events: 112,
+      validity_percentage: 85,
+    };
+
+    return this.request(`/apps/${appId}/validation`, {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // GET /apps/{id}/geo
+  async getAppGeo(appId: string): Promise<AppGeoResult> {
+    const fallback: AppGeoResult = {
+      app_id: appId,
+      countries: [],
+      total_countries: 0,
+      total_geo_events: 0,
+    };
+
+    return this.request(`/apps/${appId}/geo`, {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // GET /watchlist
+  async getWatchlist(buyerId?: string): Promise<WatchlistItem[]> {
+    const qs = buyerId ? `?buyer_id=${encodeURIComponent(buyerId)}` : '';
+    return this.request(`/watchlist${qs}`, {
+      method: 'GET',
+    }, []);
+  }
+
+  // POST /watchlist
+  async addToWatchlist(buyerId: string, appId: string): Promise<WatchlistItem> {
+    return this.request('/watchlist', {
+      method: 'POST',
+      body: JSON.stringify({ buyer_id: buyerId, app_id: appId }),
+    });
+  }
+
+  // DELETE /watchlist/{id}
+  async removeFromWatchlist(itemId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/watchlist/${itemId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // GET /inquiries
+  async getInquiries(params?: { buyer_id?: string; app_id?: string }): Promise<InquiryItem[]> {
+    const qs = new URLSearchParams();
+    if (params?.buyer_id) qs.set('buyer_id', params.buyer_id);
+    if (params?.app_id) qs.set('app_id', params.app_id);
+    const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request(`/inquiries${queryStr}`, {
+      method: 'GET',
+    }, []);
+  }
+
+  // POST /apps/{id}/inquiries
+  async createInquiry(appId: string, buyerId: string, message: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/apps/${appId}/inquiries`, {
+      method: 'POST',
+      body: JSON.stringify({ buyer_id: buyerId, message }),
+    });
+  }
+
+  // GET /buyers/{id}/overview
+  async getBuyerOverview(buyerId: string): Promise<BuyerOverview> {
+    const fallback: BuyerOverview = {
+      buyer_id: buyerId,
+      kpis: {
+        needs_posted: 0,
+        matches_found: 0,
+        watchlisted_apps: 0,
+        inquiries_sent: 0,
+      },
+      watchlist: [],
+    };
+
+    return this.request(`/buyers/${buyerId}/overview`, {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // PATCH /needs/{id}
+  async updateBuyerNeed(needId: string, data: Partial<BuyerNeed>): Promise<BuyerNeed> {
+    return this.request(`/needs/${needId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  // DELETE /needs/{id}
+  async deleteBuyerNeed(needId: string): Promise<{ success: boolean; id: string }> {
+    return this.request(`/needs/${needId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // GET /users/me
+  async getCurrentUser(role: string = 'builder'): Promise<User> {
+    const fallback: User = {
+      id: `user-${role}-1`,
+      role: role as any,
+      name: role === 'buyer' ? 'Acquisition Principal' : 'Lead Product Builder',
+      email: `${role}@tractionlab.io`,
+    };
+
+    return this.request(`/users/me?role=${encodeURIComponent(role)}`, {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // GET /stats
+  async getSystemStats(): Promise<SystemStats> {
+    const fallback: SystemStats = {
+      total_apps: 0,
+      total_events: 0,
+      total_signups: 0,
+      total_visitors: 0,
+      avg_waitlist_rate: 12.4,
+    };
+
+    return this.request('/stats', {
+      method: 'GET',
+    }, fallback);
+  }
+
+  // ── Convenience aliases ──────────────────────────────────────────────────
+
+  /** Alias for listApps(): get all apps from the backend */
+  async getApps(): Promise<AppProduct[]> {
+    return this.listApps();
+  }
+
+  /** Alias for listNeeds(): get buyer needs */
+  async getBuyerNeeds(buyerId?: string): Promise<BuyerNeed[]> {
+    return this.listNeeds(buyerId);
+  }
+
+  /** Alias for computeScore(): POST /apps/{id}/score and return result */
+  async calculateScore(appId: string): Promise<DemandScoreResult> {
+    return this.computeScore(appId);
   }
 }
 

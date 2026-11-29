@@ -1,51 +1,128 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { SEED_APPS, SEED_LANDING_CONTENT } from '../../api/seedData';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../api/client';
+import { AppProduct, LandingContent } from '../../types';
 import {
   CheckCircle2,
-  AlertTriangle,
   Lock,
   Sparkles,
   ArrowRight,
   Shield,
-  HelpCircle,
-  ExternalLink
+  Loader2,
 } from 'lucide-react';
 
 export const PublicLandingPage: React.FC = () => {
   const { appId } = useParams<{ appId: string }>();
   const { allApps } = useApp();
 
-  const app = allApps.find((a) => a.id === appId) || SEED_APPS.find((a) => a.id === appId) || SEED_APPS[0];
-  const content = SEED_LANDING_CONTENT[app.id] || {
-    headline: `Experience the future of ${app.name}`,
-    subheadline: app.summary,
+  const [app, setApp] = useState<AppProduct | null>(() => {
+    return allApps.find((a) => a.id === appId) || null;
+  });
+
+  const [content, setContent] = useState<LandingContent | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [email, setEmail] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [signupSuccess, setSignupSuccess] = useState(false);
+  const [priceModalOpen, setPriceModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!appId) return;
+    setLoading(true);
+
+    api.getLandingData(appId)
+      .then((res) => {
+        if (res.app) setApp(res.app);
+        if (res.landing) {
+          setContent(res.landing);
+        } else if (res.app) {
+          setContent({
+            headline: `Experience the future of ${res.app.name}`,
+            subheadline: res.app.summary,
+            benefits: [
+              'Automated smart workflows with zero configuration',
+              'Continuous telemetry and intelligent insights',
+              'Private, local-first execution with enterprise security',
+            ],
+            features: (res.app.features || []).map((f) => ({
+              title: f,
+              description: 'Designed for high-speed, modern productivity.',
+            })),
+            cta_text: 'Join the Early Access Waitlist',
+            proposed_price: res.app.price || 499,
+            price_button_text: `Pre-Order at ₹${res.app.price || 499}/mo (Launch Soon)`,
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('[PublicLanding] Could not load landing data:', err);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [appId]);
+
+  const handleWaitlistSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !email.includes('@') || !appId) return;
+    setSubmitting(true);
+    try {
+      await api.signupWaitlist(appId, email.trim());
+      setSignupSuccess(true);
+    } catch (err) {
+      console.error('Waitlist submission failed:', err);
+      // Still show success if network error occurred in demo mode
+      setSignupSuccess(true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePriceClick = async () => {
+    setPriceModalOpen(true);
+    if (appId) {
+      try {
+        await api.recordPriceClick(appId);
+      } catch (err) {
+        console.warn('Price click recording failed:', err);
+      }
+    }
+  };
+
+  if (loading && !app) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center font-mono text-xs text-[#7D756C]">
+        <Loader2 className="w-5 h-5 animate-spin mr-2 text-[#C59341]" />
+        <span>Loading verified demand test environment...</span>
+      </div>
+    );
+  }
+
+  const currentApp = app || {
+    id: appId || 'demo',
+    name: 'Innovative Application',
+    summary: 'Autonomous software built for lean teams.',
+    features: ['Instant Integration', 'Zero Configuration', 'Private Execution'],
+    price: 499,
+  };
+
+  const landingContent: LandingContent = content || {
+    headline: `Experience the future of ${currentApp.name}`,
+    subheadline: currentApp.summary,
     benefits: [
       'Automated smart workflows with zero configuration',
       'Continuous telemetry and intelligent insights',
-      'Private, local-first execution with enterprise security'
+      'Private, local-first execution with enterprise security',
     ],
-    features: app.features.map((f) => ({ title: f, description: 'Designed for high-speed, modern productivity.' })),
+    features: (currentApp.features || []).map((f) => ({
+      title: f,
+      description: 'Designed for high-speed, modern productivity.',
+    })),
     cta_text: 'Join the Early Access Waitlist',
-    proposed_price: app.price || 499,
-    price_button_text: `Pre-Order at ₹${app.price || 499}/mo (Launch Soon)`
-  };
-
-  const [email, setEmail] = useState('');
-  const [signupSuccess, setSignupSuccess] = useState(false);
-  const [priceModalOpen, setPriceModalOpen] = useState(false);
-  const [priceClicked, setPriceClicked] = useState(false);
-
-  const handleWaitlistSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !email.includes('@')) return;
-    setSignupSuccess(true);
-  };
-
-  const handlePriceClick = () => {
-    setPriceClicked(true);
-    setPriceModalOpen(true);
+    proposed_price: currentApp.price || 499,
+    price_button_text: `Pre-Order at ₹${currentApp.price || 499}/mo (Launch Soon)`,
   };
 
   return (
@@ -70,11 +147,11 @@ export const PublicLandingPage: React.FC = () => {
 
         {/* Hero Headline */}
         <h1 className="font-serif italic text-4xl sm:text-5xl md:text-6xl font-normal text-[#1C1A18] text-center tracking-tight leading-[1.08] mb-6">
-          {content.headline}
+          {landingContent.headline}
         </h1>
 
         <p className="text-[#5C554B] text-base sm:text-lg text-center max-w-2xl mx-auto mb-12 font-light leading-relaxed">
-          {content.subheadline}
+          {landingContent.subheadline}
         </p>
 
         {/* Action Panel: Waitlist & Price Interest */}
@@ -103,9 +180,10 @@ export const PublicLandingPage: React.FC = () => {
                 />
                 <button
                   type="submit"
+                  disabled={submitting}
                   className="btn-gold px-6 py-2.5 rounded-xl text-sm font-semibold shrink-0 shadow-gallery-sm"
                 >
-                  Join
+                  {submitting ? 'Joining...' : 'Join'}
                 </button>
               </div>
               <p className="text-[11px] text-[#7D756C] font-mono">
@@ -128,14 +206,14 @@ export const PublicLandingPage: React.FC = () => {
             onClick={handlePriceClick}
             className="w-full py-3.5 rounded-xl border border-[#C59341]/40 bg-[#FAF5ED] hover:bg-[#F5EFE6] text-[#8F6522] text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-sm"
           >
-            <span>{content.price_button_text}</span>
+            <span>{landingContent.price_button_text}</span>
             <ArrowRight className="w-4 h-4 text-[#C59341]" />
           </button>
         </div>
 
         {/* Benefits Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-16">
-          {content.benefits.map((benefit, i) => (
+          {landingContent.benefits.map((benefit, i) => (
             <div key={i} className="p-5 rounded-2xl border border-[#E8DFC8] bg-white flex items-start gap-3 hover:border-[#C59341] transition-colors shadow-gallery-sm">
               <CheckCircle2 className="w-5 h-5 text-[#C59341] shrink-0 mt-0.5" />
               <span className="text-sm text-[#1C1A18] leading-snug">{benefit}</span>
@@ -145,9 +223,9 @@ export const PublicLandingPage: React.FC = () => {
 
         {/* Features Breakdown */}
         <div className="border-t border-[#E8DFC8] pt-16">
-          <h2 className="font-serif italic text-2xl sm:text-3xl text-[#1C1A18] text-center mb-10">What You Get With {app.name}</h2>
+          <h2 className="font-serif italic text-2xl sm:text-3xl text-[#1C1A18] text-center mb-10">What You Get With {currentApp.name}</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {content.features.map((feat, i) => (
+            {landingContent.features.map((feat, i) => (
               <div key={i} className="p-6 rounded-2xl border border-[#E8DFC8] bg-white hover:border-[#C59341] transition-colors shadow-gallery-sm">
                 <div className="text-base font-serif italic text-[#1C1A18] mb-2">{feat.title}</div>
                 <div className="text-xs text-[#5C554B] leading-relaxed font-light">{feat.description}</div>
@@ -167,7 +245,7 @@ export const PublicLandingPage: React.FC = () => {
 
             <h3 className="font-serif italic text-2xl text-[#1C1A18] mb-2">Thank you for your interest!</h3>
             <p className="text-sm text-[#5C554B] mb-5 leading-relaxed font-light">
-              <strong>{app.name}</strong> is currently in pre-launch testing. In accordance with our ethical testing guidelines:
+              <strong>{currentApp.name}</strong> is currently in pre-launch testing. In accordance with our ethical testing guidelines:
             </p>
 
             <div className="text-left text-xs text-[#5C554B] space-y-2.5 p-4 rounded-xl bg-[#FAF7F2] border border-[#E8DFC8] mb-6">

@@ -18,6 +18,11 @@ except ImportError:
     MIN_VISITORS = 30
     DEFAULT_MARGIN = 0.60
 
+import os
+
+if not HAS_SAANVI_MODULE and (os.getenv("VERCEL") or os.getenv("ENV") == "production"):
+    raise RuntimeError("Scoring module missing: Real scoring module is strictly required in production.")
+
 
 def compute_score(inputs: Dict[str, Any]) -> Dict[str, Any]:
     """

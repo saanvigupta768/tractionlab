@@ -10,6 +10,11 @@ PROVIDER_GROQ = "groq"
 PROVIDER_MOCK = "mock"
 
 
+class LLMNotConfiguredError(Exception):
+    """Raised when LLM is invoked in production without API keys configured."""
+    pass
+
+
 class LLMClient:
     def __init__(
         self,
@@ -24,37 +29,60 @@ class LLMClient:
         )
         self.model = model or os.getenv("DEFAULT_MODEL", "gemini-1.5-flash")
         self.timeout = timeout
+        self._last_source = "mock"
 
     def generate_text(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         """Call the configured LLM provider or fallback to deterministic mock when offline."""
+        is_production = bool(os.getenv("VERCEL") or os.getenv("ENV") == "production")
+
         if not self.api_key or self.provider == PROVIDER_MOCK:
+            if is_production and self.provider != PROVIDER_MOCK:
+                raise LLMNotConfiguredError("LLM not configured: Missing API key in production environment.")
+            self._last_source = "mock"
             return self._mock_response(prompt)
 
         try:
             if self.provider == PROVIDER_GEMINI:
-                return self._call_gemini(prompt, system_prompt)
+                res = self._call_gemini(prompt, system_prompt)
+                self._last_source = "llm"
+                return res
             elif self.provider == PROVIDER_GROQ:
-                return self._call_groq(prompt, system_prompt)
+                res = self._call_groq(prompt, system_prompt)
+                self._last_source = "llm"
+                return res
             else:
+                self._last_source = "mock"
                 return self._mock_response(prompt)
         except Exception as e:
-            # Fallback gracefully to mock response if network or quota fails
+            if is_production:
+                raise LLMNotConfiguredError(f"LLM call failed in production: {e}")
             print(f"[LLMClient Warning] Call to {self.provider} failed: {e}. Falling back to mock generator.")
+            self._last_source = "mock"
             return self._mock_response(prompt)
 
     def generate_json(self, prompt: str, system_prompt: Optional[str] = None) -> Dict[str, Any]:
-        """Generate and parse structured JSON response."""
+        """Generate and parse structured JSON response, tagging origin as 'llm' or 'mock'."""
         raw_text = self.generate_text(prompt, system_prompt)
         # Extract json markdown if present
         match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw_text)
         json_str = match.group(1) if match else raw_text
 
         try:
-            return json.loads(json_str)
-        except json.JSONDecodeError as err:
-            # Clean up potential leading/trailing artifacts
+            data = json.loads(json_str)
+        except json.JSONDecodeError:
             cleaned = json_str.strip()
-            return json.loads(cleaned)
+            data = json.loads(cleaned)
+
+        source_tag = getattr(self, "_last_source", "mock")
+        if isinstance(data, dict):
+            if "source" not in data:
+                data["source"] = source_tag
+        elif isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict) and "source" not in item:
+                    item["source"] = source_tag
+
+        return data
 
     def _call_gemini(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         import urllib.request
@@ -124,7 +152,8 @@ class LLMClient:
                     "persona": f"Target Persona #{i}",
                     "persona_role": "Finance Specialist",
                     "rating": 7 + (i % 3),
-                    "reason": "Clear time-saving value proposition and straightforward pricing."
+                    "reason": "Clear time-saving value proposition and straightforward pricing.",
+                    "source": "mock"
                 } for i in range(1, 11)
             ])
         elif "landingpagecontent" in prompt or "benefits" in prompt_lower:
@@ -144,7 +173,8 @@ class LLMClient:
                 ],
                 "cta_text": "Join the Early Access Waitlist",
                 "proposed_price": 499.0,
-                "price_button_text": "Pre-Order at ₹499/mo (Product Launching Soon)"
+                "price_button_text": "Pre-Order at ₹499/mo (Product Launching Soon)",
+                "source": "mock"
             })
         elif "advertising copy variants" in prompt_lower or "angles required" in prompt_lower:
             return json.dumps([
@@ -154,7 +184,8 @@ class LLMClient:
                     "supporting_copy": "DocuFlow AI syncs directly to QuickBooks and Xero. Join 200+ accountants on our early waitlist.",
                     "cta": "Get Early Access",
                     "target_audience": "Busy SMB accountants and freelance bookkeepers",
-                    "marketing_angle": "Pain relief & time liberation"
+                    "marketing_angle": "Pain relief & time liberation",
+                    "source": "mock"
                 },
                 {
                     "id": "ad-variant-2",
@@ -162,7 +193,8 @@ class LLMClient:
                     "supporting_copy": "Extract line items, verify tax splits, and audit discrepancies for ₹499/month.",
                     "cta": "Lock In Beta Pricing",
                     "target_audience": "Bootstrapped founders & tech agency CFOs",
-                    "marketing_angle": "Cost efficiency & modern tooling"
+                    "marketing_angle": "Cost efficiency & modern tooling",
+                    "source": "mock"
                 },
                 {
                     "id": "ad-variant-3",
@@ -170,7 +202,8 @@ class LLMClient:
                     "supporting_copy": "Built specifically for financial compliance: mathematical verification for every scanned receipt.",
                     "cta": "Explore DocuFlow",
                     "target_audience": "Risk-averse corporate controllers",
-                    "marketing_angle": "Trust & enterprise security"
+                    "marketing_angle": "Trust & enterprise security",
+                    "source": "mock"
                 }
             ])
         elif "communitypost" in prompt_lower or "reddit" in prompt_lower:
@@ -180,13 +213,15 @@ class LLMClient:
                     "platform": "reddit",
                     "title": "r/Bookkeeping — How we automated month-end receipt reconciliation",
                     "body": "Hey everyone, wanted to share an experimental API we built to parse invoice PDFs directly into Xero. Testing demand before writing production backend: https://tractionlab.dev/l/app-strong-demand",
-                    "tags": ["Bookkeeping", "Automation"]
+                    "tags": ["Bookkeeping", "Automation"],
+                    "source": "mock"
                 },
                 {
                     "id": "post-linkedin",
                     "platform": "linkedin",
                     "body": "Reconciliation shouldn't be the most stressful part of month-end close. We're testing DocuFlow AI with early teams.",
-                    "tags": ["Finance", "SaaS"]
+                    "tags": ["Finance", "SaaS"],
+                    "source": "mock"
                 }
             ])
         else:
@@ -201,5 +236,6 @@ class LLMClient:
                     "Natural language audit query engine"
                 ],
                 "proposed_price": 499.0,
-                "reachable_audience": 5000
+                "reachable_audience": 5000,
+                "source": "mock"
             })

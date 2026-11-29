@@ -1,23 +1,26 @@
 import json
+import re
 from typing import Optional
 import uuid
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from db import get_conn
 from routers.apps import get_app_or_404, serialize_app
-from services.tracking import log_event, resolve_and_set_visitor
+from services.tracking import get_client_country, log_event, resolve_and_set_visitor
 
 router = APIRouter(tags=["landing"])
 
+EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
+
 
 class SignupRequest(BaseModel):
-    email: str
-    visitor_id: Optional[str] = None
+    email: str = Field(..., max_length=254)
+    visitor_id: Optional[str] = Field(default=None, max_length=100)
 
 
 class PriceClickRequest(BaseModel):
-    visitor_id: Optional[str] = None
+    visitor_id: Optional[str] = Field(default=None, max_length=100)
 
 
 @router.get("/l/{app_id}")
@@ -74,11 +77,13 @@ def get_landing_data(app_id: str, request: Request, response: Response):
         conn.close()
 
     visitor_id = resolve_and_set_visitor(request, response)
+    country = get_client_country(request)
     log_event(
         app_id=str(app_id),
         event_type="view",
         visitor_id=visitor_id,
         variant_id=variant_id,
+        country=country,
     )
 
     return {
@@ -91,10 +96,10 @@ def get_landing_data(app_id: str, request: Request, response: Response):
 @router.post("/l/{app_id}/signup")
 def post_signup(app_id: str, body: SignupRequest, request: Request, response: Response):
     email = body.email.strip().lower()
-    if not email or "@" not in email:
+    if not email or not EMAIL_REGEX.match(email):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Valid email address is required",
+            detail="Valid email address is required (e.g. user@example.com)",
         )
 
     conn = get_conn()
@@ -127,7 +132,8 @@ def post_signup(app_id: str, body: SignupRequest, request: Request, response: Re
     finally:
         conn.close()
 
-    log_event(app_id=str(app_id), event_type="signup", visitor_id=visitor_id)
+    country = get_client_country(request)
+    log_event(app_id=str(app_id), event_type="signup", visitor_id=visitor_id, country=country)
 
     return {
         "success": True,
@@ -145,7 +151,8 @@ def post_price_click(app_id: str, body: PriceClickRequest, request: Request, res
         conn.close()
 
     visitor_id = resolve_and_set_visitor(request, response, body.visitor_id)
-    log_event(app_id=str(app_id), event_type="price_click", visitor_id=visitor_id)
+    country = get_client_country(request)
+    log_event(app_id=str(app_id), event_type="price_click", visitor_id=visitor_id, country=country)
 
     return {
         "success": True,

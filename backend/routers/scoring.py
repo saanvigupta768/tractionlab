@@ -7,19 +7,18 @@ from pydantic import BaseModel
 
 from db import get_conn
 from services.metrics import get_app_metrics
+from config import (
+    SCORE_THRESHOLDS,
+    DEFAULT_PRICE,
+    DEFAULT_AUDIENCE,
+    DEFAULT_MARGIN,
+    MIN_VISITORS,
+)
 
 # Use Saanvi's real scoring module
 from scoring.result import build_result
-from scoring.score import MIN_VISITORS
 
 router = APIRouter(tags=["scoring"])
-
-# ASSUMPTION: Decision thresholds for recommendations
-SCORE_THRESHOLDS = {
-    "PUSH_MIN_MID": 60,
-    "PUSH_MIN_LOW": 45,
-    "PIVOT_MAX_MID": 40,
-}
 
 
 def derive_recommendation(
@@ -271,16 +270,16 @@ def score_app(app_id: str, body: Optional[ScoreRequest] = None):
             "visitors": visitors,
             "signups": signups,
             "price_clicks": price_clicks,
-            "ad_impressions": 0,
+            "ad_impressions": int(app.get("ad_impressions") or 0),
             "ad_clicks": ad_clicks,
-            "outreach_sent": 0,
-            "outreach_replies": replies,
-            "market_discussions": 0,
+            "outreach_sent": int(app.get("outreach_sent") or 0),
+            "outreach_replies": int(app.get("outreach_replies")) if app.get("outreach_replies") is not None else replies,
+            "market_discussions": int(app.get("market_discussions") or 0),
             "persona_mean_rating": persona_fallback,
-            "competitor_count": 0,
-            "price": float(app.get("price") or 499.0),
-            "reachable_audience": int(app.get("reachable_audience") or 5000),
-            "margin": float(app.get("margin") or 0.60),
+            "competitor_count": int(app.get("competitor_count") or 0),
+            "price": float(app.get("price") if app.get("price") is not None else DEFAULT_PRICE),
+            "reachable_audience": int(app.get("reachable_audience") if app.get("reachable_audience") is not None else DEFAULT_AUDIENCE),
+            "margin": float(app.get("margin") if app.get("margin") is not None else DEFAULT_MARGIN),
         }
 
         # 2. Overwrite with manual overrides if provided

@@ -50,6 +50,57 @@ pytest tests/ -v
 
 ---
 
+## Deploying to Vercel (Monorepo with One Public URL)
+
+TractionLab is fully configured to deploy to Vercel as a single project with a unified public origin:
+- **Frontend**: Built via `cd frontend && npm ci && npm run build` and served from Vercel's global CDN (`outputDirectory: "frontend/dist"`).
+- **Backend**: FastAPI serverless Python function running at `api/index.py` (`.python-version`: 3.12).
+- **Routing**: `vercel.json` rewrites `/api/(.*)` to the FastAPI function first, while all other routes fallback to `/index.html` for client-side React SPA routing.
+- **Function Execution Limit**: `maxDuration` is set to `60` seconds in `vercel.json` (Pro plan supports up to 300s). Independent LLM generation steps execute concurrently via Python `ThreadPoolExecutor` to stay well within serverless time budgets.
+
+### 1. Database Setup (Vercel Neon Postgres)
+Vercel's Python runtime uses an ephemeral, read-only filesystem where SQLite files cannot persist. For production, connect a Postgres database (such as Neon via the Vercel Marketplace):
+1. In your Vercel Project Dashboard, navigate to the **Storage** tab and create a **Neon Serverless Postgres** database.
+2. Vercel automatically populates `POSTGRES_URL` (or `DATABASE_URL`) in your environment variables.
+3. TractionLab's database layer (`backend/db.py`) automatically detects `DATABASE_URL` / `POSTGRES_URL` and routes queries through `psycopg` using PostgreSQL dialect formatting (`schema_postgres.sql`).
+
+### 2. Manual Database Initialization & Seeding
+To avoid slow cold starts, the application does not run heavy migrations or seeds automatically on request start. Run the idempotent initialization and seed scripts manually from your local terminal against your production database:
+```bash
+# Set your production database URL
+export DATABASE_URL="postgresql://user:password@ep-xyz.neon.tech/neondb?sslmode=require"
+
+# 1. Initialize tables (idempotent, CREATE TABLE IF NOT EXISTS)
+python backend/scripts/init_db.py
+
+# 2. Seed initial canonical benchmark applications and buyer needs
+python backend/scripts/seed.py
+```
+
+### 3. Production Environment Variables
+Configure the following in the Vercel Project Dashboard (**Settings -> Environment Variables**):
+
+| Variable | Description | Default / Example |
+| :--- | :--- | :--- |
+| `DATABASE_URL` / `POSTGRES_URL` | Postgres connection string | `postgresql://user:password@neon.tech/neondb?sslmode=require` |
+| `GEMINI_API_KEY` | Google Gemini API key | Optional (offline mock active if unset) |
+| `GROQ_API_KEY` | Groq API key | Optional |
+| `LLM_PROVIDER` | LLM vendor selection | `gemini` or `groq` |
+| `DEFAULT_MODEL` | Default model name | `gemini-1.5-flash` or `llama-3.3-70b-versatile` |
+| `PUBLIC_BASE_URL` | Public origin URL | Auto-falls back to `VERCEL_PROJECT_PRODUCTION_URL` or `VERCEL_URL` |
+| `ENV` | Environment name | `production` |
+| `CORS_ORIGINS` | Permitted cross-origin endpoints | `http://localhost:3000` |
+
+### 4. Deploying via Vercel CLI
+```bash
+npm install -g vercel
+vercel login
+vercel link
+vercel --prod
+```
+
+---
+
 ## Deployment (Render / Cloud Platforms)
 
 The repository is configured for one-click deployment or containerized deployment using the included `backend/Procfile` and `backend/render.yaml`.

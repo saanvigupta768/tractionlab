@@ -18,7 +18,12 @@ CREATE TABLE IF NOT EXISTS apps (
     margin REAL NOT NULL DEFAULT 0.60,
     status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'testing', 'scored', 'listed')),
     category TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ad_impressions INTEGER,
+    outreach_sent INTEGER,
+    outreach_replies INTEGER,
+    market_discussions INTEGER,
+    competitor_count INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS variants (
@@ -34,7 +39,8 @@ CREATE TABLE IF NOT EXISTS events (
     app_id TEXT NOT NULL,
     variant_id TEXT,
     visitor_id TEXT,
-    type TEXT NOT NULL CHECK(type IN ('view', 'signup', 'ad_click', 'price_click', 'reply')),
+    type TEXT NOT NULL CHECK(type IN ('view', 'signup', 'ad_click', 'price_click', 'reply', 'inquiry')),
+    country TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -97,6 +103,22 @@ CREATE TABLE IF NOT EXISTS waitlist (
     app_id TEXT NOT NULL,
     visitor_id TEXT,
     email TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS watchlist (
+    id TEXT PRIMARY KEY,
+    buyer_id TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    score_mid_at_save REAL
+);
+
+CREATE TABLE IF NOT EXISTS inquiries (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    buyer_id TEXT NOT NULL,
+    message TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

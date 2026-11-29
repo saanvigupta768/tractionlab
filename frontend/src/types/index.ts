@@ -15,6 +15,7 @@ export interface AppProduct {
   name: string;
   url: string;
   summary: string;
+  pitch?: string;             // AI-generated product pitch
   target_user: string;
   features: string[];
   price: number;
@@ -23,6 +24,16 @@ export interface AppProduct {
   status: AppStatus;
   category?: string;
   created_at?: string;
+  // Telemetry counters (populated from events table)
+  visitors?: number;
+  signups?: number;
+  price_clicks?: number;
+  // Manual scoring inputs
+  ad_impressions?: number;
+  outreach_sent?: number;
+  outreach_replies?: number;
+  market_discussions?: number;
+  competitor_count?: number;
 }
 
 export type VariantKind = 'landing' | 'ad';
@@ -69,11 +80,84 @@ export interface EventRecord {
   app_id: string;
   variant_id?: string;
   visitor_id: string;
-  type: 'view' | 'signup' | 'ad_click' | 'price_click' | 'reply';
+  type: 'view' | 'signup' | 'ad_click' | 'price_click' | 'reply' | 'inquiry';
+  country?: string;
   created_at: string;
 }
 
 export type ConfidenceLevel = 'High' | 'Medium' | 'Low';
+
+export interface ValidationCheck {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface AppValidationResult {
+  app_id: string;
+  status: 'valid' | 'conditional' | 'insufficient';
+  checks: ValidationCheck[];
+  unique_visitors: number;
+  total_events: number;
+  validity_percentage: number;
+}
+
+export interface CountryDemand {
+  country: string;
+  name: string;
+  views: number;
+  signups: number;
+  price_clicks: number;
+  waitlist_rate: number;
+}
+
+export interface AppGeoResult {
+  app_id: string;
+  countries: CountryDemand[];
+  total_countries: number;
+  total_geo_events: number;
+}
+
+export interface WatchlistItem {
+  id: string;
+  buyer_id: string;
+  app_id: string;
+  created_at: string;
+  score_mid_at_save: number;
+  score_mid_current?: number;
+  score_change?: number;
+  app: AppProduct;
+  score?: DemandScoreResult | null;
+}
+
+export interface InquiryItem {
+  id: string;
+  app_id: string;
+  app_name?: string;
+  buyer_id: string;
+  message: string;
+  created_at: string;
+}
+
+export interface BuyerOverview {
+  buyer_id: string;
+  kpis: {
+    needs_posted: number;
+    matches_found: number;
+    watchlisted_apps: number;
+    inquiries_sent: number;
+  };
+  watchlist: WatchlistItem[];
+}
+
+export interface SystemStats {
+  total_apps: number;
+  total_events: number;
+  total_signups: number;
+  total_visitors: number;
+  avg_waitlist_rate: number;
+}
 
 export interface ScoreInputs {
   visitors: number;
@@ -100,7 +184,11 @@ export interface DemandScoreResult {
   score_low: number;
   score_mid: number;
   score_high: number;
+  /** Alias for score_mid — some API responses include this field */
+  demand_score_mid?: number;
   confidence: ConfidenceLevel;
+  /** Alias for confidence — some API responses include this field */
+  confidence_band?: string;
   inputs: ScoreInputs;
   revenue_low: number;
   revenue_mid: number;

@@ -1,12 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
-import {
-  SEED_LANDING_CONTENT,
-  SEED_AD_VARIANTS,
-  SEED_COMMUNITY_POSTS,
-  SEED_PERSONAS,
-} from '../../api/seedData';
 import { api } from '../../api/client';
+import { MarketIntelligenceView } from '../../components/market/MarketIntelligenceView';
 import {
   Sparkles,
   Layout,
@@ -36,14 +32,32 @@ import {
   ShieldCheck,
   TrendingUp,
   Download,
+  Globe2,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import docuflowDemoVideo from '../../assets/docuflow-demo-video.mp4';
 import docuflowStudioShoot from '../../assets/docuflow-studio-shoot.jpg';
 import aiStudioHandshakeBg from '../../assets/ai-studio-handshake-bg.jpg';
 
 export const MarketingStudioPage: React.FC = () => {
   const { activeApp } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialMainTab = searchParams.get('tab') === 'market' ? 'market' : 'create';
+  const [mainTab, setMainTab] = useState<'create' | 'market'>(initialMainTab);
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'market' && mainTab !== 'market') {
+      setMainTab('market');
+    } else if (!tabParam && mainTab === 'market') {
+      setMainTab('create');
+    }
+  }, [searchParams]);
+
+  const handleSelectMainTab = (t: 'create' | 'market') => {
+    setMainTab(t);
+    setSearchParams(t === 'market' ? { tab: 'market' } : {});
+  };
+
   const [activeTab, setActiveTab] = useState<'landing' | 'ads' | 'community' | 'personas' | 'creative'>('creative');
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -125,48 +139,37 @@ export const MarketingStudioPage: React.FC = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const defaultLanding = SEED_LANDING_CONTENT[activeApp.id] || {
-    headline: `Stop Wasting Time on Manual Tasks. Meet ${activeApp.name}.`,
-    subheadline: activeApp.summary,
+  const buildDefaultLanding = (app: any) => ({
+    headline: `Stop Wasting Time on Manual Tasks. Meet ${app.name}.`,
+    subheadline: app.summary || 'Transform your workflow with intelligent automation.',
     benefits: [
       'Eliminate 15+ hours of repetitive manual work every week',
       'Automated sync with standard industry tooling',
       'Zero-retention deterministic privacy guarantee'
     ],
-    features: (activeApp.features || []).map((f) => ({ title: f, description: 'Built for speed and precision.' })),
+    features: (app.features && app.features.length > 0 ? app.features : ['Fast Execution', 'Seamless Integration', 'Enterprise Security']).map((f: string) => ({
+      title: f,
+      description: 'Built for speed and precision.'
+    })),
     cta_text: 'Join the Early Access Waitlist',
-    proposed_price: activeApp.price || 499,
-    price_button_text: `Pre-Order at ₹${activeApp.price || 499}/mo (Launch Soon)`
-  };
+    proposed_price: app.price || 499,
+    price_button_text: `Pre-Order at ₹${app.price || 499}/mo (Launch Soon)`
+  });
 
-  const [landingContent, setLandingContent] = useState<any>(defaultLanding);
-  const [adVariants, setAdVariants] = useState<any[]>(SEED_AD_VARIANTS[activeApp.id] || SEED_AD_VARIANTS['app-strong-demand'] || []);
-  const [communityPosts, setCommunityPosts] = useState<any[]>(SEED_COMMUNITY_POSTS[activeApp.id] || SEED_COMMUNITY_POSTS['app-strong-demand'] || []);
-  const [personas, setPersonas] = useState<any[]>(SEED_PERSONAS[activeApp.id] || SEED_PERSONAS['app-strong-demand'] || []);
+  const [landingContent, setLandingContent] = useState<any>(buildDefaultLanding(activeApp));
+  const [adVariants, setAdVariants] = useState<any[]>([]);
+  const [communityPosts, setCommunityPosts] = useState<any[]>([]);
+  const [personas, setPersonas] = useState<any[]>([]);
   const [isEditingLanding, setIsEditingLanding] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [isGeneratingAll, setIsGeneratingAll] = useState(false);
 
   // Sync state whenever activeApp changes or fetch fresh assets from backend API
   useEffect(() => {
-    const fallbackLanding = SEED_LANDING_CONTENT[activeApp.id] || {
-      headline: `Stop Wasting Time on Manual Tasks. Meet ${activeApp.name}.`,
-      subheadline: activeApp.summary,
-      benefits: [
-        'Eliminate 15+ hours of repetitive manual work every week',
-        'Automated sync with standard industry tooling',
-        'Zero-retention deterministic privacy guarantee'
-      ],
-      features: (activeApp.features || []).map((f) => ({ title: f, description: 'Built for speed and precision.' })),
-      cta_text: 'Join the Early Access Waitlist',
-      proposed_price: activeApp.price || 499,
-      price_button_text: `Pre-Order at ₹${activeApp.price || 499}/mo (Launch Soon)`
-    };
-
-    setLandingContent(fallbackLanding);
-    setAdVariants(SEED_AD_VARIANTS[activeApp.id] || SEED_AD_VARIANTS['app-strong-demand'] || []);
-    setCommunityPosts(SEED_COMMUNITY_POSTS[activeApp.id] || SEED_COMMUNITY_POSTS['app-strong-demand'] || []);
-    setPersonas(SEED_PERSONAS[activeApp.id] || SEED_PERSONAS['app-strong-demand'] || []);
+    setLandingContent(buildDefaultLanding(activeApp));
+    setAdVariants([]);
+    setCommunityPosts([]);
+    setPersonas([]);
 
     // Fetch live generated assets from backend
     api.getGeneratedAssets(activeApp.id)
@@ -224,20 +227,20 @@ export const MarketingStudioPage: React.FC = () => {
     {
       id: 'post-1',
       type: 'editorial-photo',
-      title: 'DocuFlow Editorial Studio Shoot: Autonomous Redline Engine',
-      caption: 'The precision of machine intelligence meets the nuance of human judgment. 14 contracts parsed before the coffee brews.',
+      title: `${activeApp.name} Editorial Studio Shoot: Autonomous Engine`,
+      caption: `The precision of machine intelligence meets human workflows for ${activeApp.name}. Built for modern high-performance teams.`,
       specs: 'Shot on Hasselblad H6D-100c • 80mm f/2.2 • Warm Ivory Studio Ambient Light',
       metrics: { views: '94.2K', likes: '4.8K', shares: '1.2K' },
-      tag: '#DocuFlowAI #LegalOps #AutonomousContracts',
+      tag: `#${activeApp.name.replace(/\s+/g, '')} #${activeApp.category || 'SaaS'} #AutonomousOps`,
       image: docuflowStudioShoot,
     },
     {
       id: 'post-2',
       type: 'short-form',
-      title: 'Vertical Short: "POV: You never hire an outsourced redlining agency again"',
-      caption: 'Watch an 84-page Master Services Agreement get redlined in 11 seconds with 0 hallucinated indemnities.',
-      hook: 'How to save $14,000 this month in contract legal fees with 1 prompt',
-      audio: 'Original Sound — Legal Tech Disruptors (Trending • 28.4K videos)',
+      title: `Vertical Short: "POV: You never do manual ${activeApp.category || 'ops'} again"`,
+      caption: `Watch how ${activeApp.name} transforms hours of manual processing into seconds.`,
+      hook: `How to save hours this week on workflow operations with 1 tool`,
+      audio: 'Original Sound — Tech Disruptors (Trending • 28.4K videos)',
       metrics: { views: '286.5K', likes: '18.9K', comments: '640' },
       tag: '#SaaSHacks #FounderMode #StartupLife',
     }
@@ -247,11 +250,11 @@ export const MarketingStudioPage: React.FC = () => {
     const newPost = {
       id: `post-${Date.now()}`,
       type: 'editorial-photo',
-      title: `DocuFlow Enterprise Release — The Creation of Verified Demand`,
-      caption: `Empirical proof before single line of backend scale. 200 founders evaluated live intent in 15 minutes.`,
+      title: `${activeApp.name} Release — The Creation of Verified Demand`,
+      caption: `Empirical proof before single line of backend scale. Early access intent evaluated live in 15 minutes.`,
       specs: 'Cinematic 3D Render • 95% Wilson CI Visualized • Ivory & Olive Gold Finish',
       metrics: { views: '112.4K', likes: '6.2K', shares: '1.9K' },
-      tag: '#TractionLab #B2BSaaS #VerifiedDemand',
+      tag: `#${activeApp.name.replace(/\s+/g, '')} #TractionLab #VerifiedDemand`,
       image: aiStudioHandshakeBg,
     };
     setImaginaryPosts([newPost, ...imaginaryPosts]);
@@ -296,15 +299,45 @@ export const MarketingStudioPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Tabs Bar */}
-      <div className="flex items-center gap-2 border-b border-[#E8DFC8] pb-2 overflow-x-auto">
-        {[
-          { id: 'creative', label: 'Imaginary Feed & Playable Video', icon: Video, badge: 'HOT' },
-          { id: 'landing', label: 'Landing Page Spec', icon: Layout },
-          { id: 'ads', label: 'Ad Copy Variants (3)', icon: Megaphone },
-          { id: 'community', label: 'Community Posts', icon: Share2 },
-          { id: 'personas', label: 'Synthetic Persona Testing', icon: Users2 },
-        ].map((tab) => {
+      {/* Primary Studio Tabs: Create vs Market */}
+      <div className="flex items-center gap-2 border-b-2 border-[#E8DFC8] pb-1">
+        <button
+          onClick={() => handleSelectMainTab('create')}
+          className={`flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-mono font-bold transition-all ${
+            mainTab === 'create'
+              ? 'bg-[#1C1A18] text-[#FAF7F2] shadow-sm'
+              : 'text-[#7D756C] hover:text-[#1C1A18] bg-[#FAF7F2]'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Create & Campaign Assets</span>
+        </button>
+        <button
+          onClick={() => handleSelectMainTab('market')}
+          className={`flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-mono font-bold transition-all ${
+            mainTab === 'market'
+              ? 'bg-[#1C1A18] text-[#FAF7F2] shadow-sm'
+              : 'text-[#7D756C] hover:text-[#1C1A18] bg-[#FAF7F2]'
+          }`}
+        >
+          <Globe2 className="w-3.5 h-3.5" />
+          <span>Market Intelligence</span>
+        </button>
+      </div>
+
+      {mainTab === 'market' ? (
+        <MarketIntelligenceView appId={activeApp.id} appName={activeApp.name} />
+      ) : (
+        <>
+          {/* Sub-Tabs Bar for Create */}
+          <div className="flex items-center gap-2 border-b border-[#E8DFC8] pb-2 overflow-x-auto">
+            {[
+              { id: 'creative', label: 'Campaign Media & Playable Video', icon: Video, badge: 'HOT' },
+              { id: 'landing', label: 'Landing Page Spec', icon: Layout },
+              { id: 'ads', label: 'Ad Copy Variants (3)', icon: Megaphone },
+              { id: 'community', label: 'Community Posts', icon: Share2 },
+              { id: 'personas', label: 'Simulated Persona Testing', icon: Users2, badge: 'SIMULATED' },
+            ].map((tab) => {
           const active = activeTab === tab.id;
           return (
             <button
@@ -1066,6 +1099,8 @@ export const MarketingStudioPage: React.FC = () => {
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -1,0 +1,17 @@
+node_modules
+*.db
+*.db-shm
+*.db-wal
+tests/
+__pycache__/
+.pytest_cache/
+docs/
+.env
+.env.*
+!.env.example
+.git
+.venv
+frontend/node_modules
+backend/tests/
+backend/generation/test_generation.py
+backend/tractionlab.db

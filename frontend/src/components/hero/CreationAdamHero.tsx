@@ -478,11 +478,11 @@ export const CreationAdamHero: React.FC = () => {
                 </Link>
 
                 <Link
-                  to="/validator"
+                  to="/demand-score?tab=validation"
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-full btn-olive text-sm font-bold shadow-gallery-sm"
                 >
                   <ShieldCheck className="w-4 h-4 text-white" />
-                  <span>Validator Tester</span>
+                  <span>Validation Tester</span>
                 </Link>
 
                 <Link
